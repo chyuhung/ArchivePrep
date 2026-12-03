@@ -285,6 +285,55 @@ func setEXIFOrientation(seg []byte, v uint16) []byte {
 	return seg
 }
 
+// exifOrientationFromTIFF 读取 TIFF 头中 IFD0 的 Orientation(0x0112)。
+// 缺失、越界或取值非法时一律返回 1（正常方向）。
+func exifOrientationFromTIFF(tiff []byte) int {
+	bo, ok := tiffByteOrder(tiff)
+	if !ok || bo.Uint16(tiff[2:4]) != 0x002A {
+		return 1
+	}
+	ifd0 := int(bo.Uint32(tiff[4:8]))
+	if ifd0 <= 0 || ifd0+2 > len(tiff) {
+		return 1
+	}
+	n := int(bo.Uint16(tiff[ifd0:]))
+	for i := 0; i < n; i++ {
+		e := ifd0 + 2 + i*12
+		if e+12 > len(tiff) {
+			break
+		}
+		if bo.Uint16(tiff[e:]) != 0x0112 {
+			continue
+		}
+		if v := int(bo.Uint16(tiff[e+8:])); v >= 1 && v <= 8 {
+			return v
+		}
+		return 1
+	}
+	return 1
+}
+
+// fileOrientation 返回解码后像素还需要额外旋转多少才能与原始照片一致，
+// 即 EXIF Orientation（1..8）。JPEG 取 EXIF APP1，TIFF 家族直接读 IFD0，
+// 其它格式（PNG/GIF/WebP）没有该标签时返回 1。
+//
+// 图像解码器和 <img> 都不会按 EXIF 旋转像素，所以缩略图必须自己转，
+// 否则竖拍照片在预览里是躺着的，与资源管理器里的原始照片方向不一致。
+func fileOrientation(path string) int {
+	head, err := readFileHead(path, exifReadLimit)
+	if err != nil {
+		return 1
+	}
+	if len(head) >= 2 && head[0] == 0xFF && head[1] == 0xD8 {
+		// APP1 段结构：FF E1 len(2) + "Exif\0\0"(6) + TIFF
+		if seg := jpegExifSegment(head); len(seg) > 10 {
+			return exifOrientationFromTIFF(seg[10:])
+		}
+		return 1
+	}
+	return exifOrientationFromTIFF(head)
+}
+
 // exifSkipTag 返回该 TIFF 标签是否应跳过：这些标签数据量大、且多为厂商私有或
 // 与文件绝对偏移绑定，搬移到新位置后会失效甚至撑爆 APP1 段大小上限（64KB）。
 func exifSkipTag(tag uint16) bool {

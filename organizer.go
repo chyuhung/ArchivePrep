@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,16 +16,85 @@ const duplicateDir = "重复照片"
 // 无任何可用日期的照片单独存放，便于人工修复日期属性后重新整理。
 const noDateDir = "待修复日期"
 
-// dateFmtBuilders 界面显示的目录格式 -> 生成目录的函数。
-var dateFmtBuilders = map[string]func(time.Time) string{
-	"2026-01":    func(t time.Time) string { return fmt.Sprintf("%04d-%02d", t.Year(), int(t.Month())) },
-	"2026/01":    func(t time.Time) string { return fmt.Sprintf("%04d/%02d", t.Year(), int(t.Month())) },
-	"2026-01-15": func(t time.Time) string { return fmt.Sprintf("%04d-%02d-%02d", t.Year(), int(t.Month()), t.Day()) },
-	"2026/01/15": func(t time.Time) string { return fmt.Sprintf("%04d/%02d/%02d", t.Year(), int(t.Month()), t.Day()) },
+// defaultDatePattern 默认按“年-月”归档，例如 2026-10。
+const defaultDatePattern = "{yyyy}-{mm}"
+
+// legacyDatePresets 兼容旧版设置文件里保存的示例式取值。
+// 这些取值曾经是下拉框的选项（"2026-01" 之类），现在统一映射成占位符格式，
+// 否则升级后老用户的自定义目录会变成字面的 "2026-01" 单层目录。
+var legacyDatePresets = map[string]string{
+	"2026-01":    "{yyyy}-{mm}",
+	"2026/01":    "{yyyy}/{mm}",
+	"2026-01-15": "{yyyy}-{mm}-{dd}",
+	"2026/01/15": "{yyyy}/{mm}/{dd}",
 }
 
-// BuildTarget 计算单张照片的目标路径：目标/年/月/文件名。
-// 重复照片进“重复照片”，无有效日期的进“待修复日期”。
+// datePlaceholderRe 匹配 {yyyy} {yy} {mm} {m} {dd} {d}，大小写不敏感。
+// 用花括号是刻意的：格式里其它文字（如“照片”“2026”）不会被误当成占位符。
+var datePlaceholderRe = regexp.MustCompile(`\{(?i:yyyy|yy|mm|m|dd|d)\}`)
+
+// normalizeDatePattern 规整用户输入的日期目录格式，空值回退到默认年月。
+func normalizeDatePattern(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return defaultDatePattern
+	}
+	if v, ok := legacyDatePresets[p]; ok {
+		return v
+	}
+	return p
+}
+
+// formatDateDir 按占位符渲染日期目录："{yyyy}/{mm}" -> 2026/10。
+// 未识别的占位符原样保留，便于用户看见自己写错了哪个。
+func formatDateDir(t time.Time, pattern string) string {
+	return datePlaceholderRe.ReplaceAllStringFunc(normalizeDatePattern(pattern), func(tok string) string {
+		switch strings.ToLower(tok[1 : len(tok)-1]) {
+		case "yyyy":
+			return fmt.Sprintf("%04d", t.Year())
+		case "yy":
+			return fmt.Sprintf("%02d", t.Year()%100)
+		case "mm":
+			return fmt.Sprintf("%02d", int(t.Month()))
+		case "m":
+			return strconv.Itoa(int(t.Month()))
+		case "dd":
+			return fmt.Sprintf("%02d", t.Day())
+		case "d":
+			return strconv.Itoa(t.Day())
+		}
+		return tok
+	})
+}
+
+// dateDirSegments 把渲染结果按 / 与 \ 切成目录层级，并剔除空段、"."、".."
+// 和 Windows 非法字符：自定义格式不能把照片写到目标目录之外。
+func dateDirSegments(s string) []string {
+	raw := strings.FieldsFunc(s, func(r rune) bool { return r == '/' || r == '\\' })
+	out := make([]string, 0, len(raw))
+	for _, seg := range raw {
+		seg = strings.Map(func(r rune) rune {
+			switch r {
+			case '<', '>', ':', '"', '|', '?', '*':
+				return '-'
+			}
+			if r < 0x20 {
+				return -1
+			}
+			return r
+		}, seg)
+		// Windows 不允许目录名以空格或点结尾。
+		seg = strings.TrimRight(strings.TrimSpace(seg), ".")
+		if seg == "" {
+			continue
+		}
+		out = append(out, seg)
+	}
+	return out
+}
+
+// BuildTarget 计算单张照片的目标路径：目标/日期目录/文件名。
+// 日期目录由 dateFmt 决定（默认 年-月），重复照片进“重复照片”，无有效日期的进“待修复日期”。
 func BuildTarget(item PhotoItem, dest, dateFmt string, byType bool) string {
 	if item.IsDuplicate {
 		return filepath.Join(dest, duplicateDir, filepath.Base(item.Path))
@@ -31,12 +102,11 @@ func BuildTarget(item PhotoItem, dest, dateFmt string, byType bool) string {
 	if item.IsNoDate() {
 		return filepath.Join(dest, noDateDir, filepath.Base(item.Path))
 	}
-	builder, ok := dateFmtBuilders[dateFmt]
-	if !ok {
-		builder = dateFmtBuilders["2026-01"]
+	parts := append([]string{dest}, dateDirSegments(formatDateDir(item.ResolvedDate, dateFmt))...)
+	// 自定义格式被清空或整段非法时，退回默认年月，避免所有照片平铺在一个目录里。
+	if len(parts) == 1 {
+		parts = append(parts, dateDirSegments(formatDateDir(item.ResolvedDate, defaultDatePattern))...)
 	}
-	parts := []string{dest}
-	parts = append(parts, strings.Split(builder(item.ResolvedDate), "/")...)
 	if byType {
 		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(item.Path)), ".")
 		if ext == "" {

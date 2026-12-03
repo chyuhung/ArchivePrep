@@ -65,7 +65,7 @@
             <button class="btn btn-sm" id="btnBrowseDst" title="选择输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
           </div>
         </div>
-        <div class="checks-grid">
+        <div class="checks-grid only-compress">
           <label class="checkbox"><input type="checkbox" id="chkOutputToSource"> 输出到源文件夹</label>
           <label class="checkbox"><input type="checkbox" id="chkPreserveStructure" checked> 保持目录结构</label>
           <label class="checkbox"><input type="checkbox" id="chkRecursive" checked> 递归子目录</label>
@@ -82,6 +82,7 @@
           <div class="sorter-src">
             <input type="text" id="sorterSrc" class="path-input" placeholder="要整理的源文件夹…" readonly>
             <button class="btn btn-sm" id="btnSorterBrowse"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <button class="btn btn-sm btn-danger" id="btnClearSorterSrc" title="清除整理源与已扫描的照片"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
           </div>
           <div class="sorter-actions">
             <button class="btn btn-sm btn-scan" id="btnScan"><svg class="icon"><use href="#i-scan" xlink:href="#i-scan"/></svg>扫描照片</button>
@@ -95,12 +96,19 @@
           <label class="checkbox"><input type="checkbox" id="sorterByType"> 按类型分子文件夹</label>
           <label class="checkbox"><input type="checkbox" id="sorterCopy"> 复制（否则移动）</label>
           <span class="combo-label">日期目录</span>
-          <select id="sorterDateFmt" class="combo">
-            <option value="2026-01">2026-01 年-月</option>
-            <option value="2026/01">2026/01 年/月</option>
-            <option value="2026-01-15">2026-01-15 年-月-日</option>
-            <option value="2026/01/15">2026/01/15 年/月/日</option>
-          </select>
+          <input type="text" id="sorterDateFmt" class="fmt-input" value="{yyyy}-{mm}"
+                 list="dateFmtPresets" spellcheck="false" autocomplete="off"
+                 aria-label="日期目录格式"
+                 title="占位符：{yyyy} 年 · {yy} 两位年 · {mm} 月 · {m} 不补零月 · {dd} 日 · {d} 不补零日；用 / 分隔可建多级目录">
+          <datalist id="dateFmtPresets">
+            <option value="{yyyy}-{mm}"></option>
+            <option value="{yyyy}/{mm}"></option>
+            <option value="{yyyy}-{mm}-{dd}"></option>
+            <option value="{yyyy}/{mm}/{dd}"></option>
+            <option value="{yyyy}年{mm}月"></option>
+            <option value="{yyyy}"></option>
+          </datalist>
+          <span class="fmt-preview" id="dateFmtPreview">→ 年-月</span>
         </div>
       </div>
 
@@ -115,8 +123,11 @@
 
       <div class="sorter-pager">
         <button class="btn btn-sm" id="btnPrevPage">上一页</button>
-        <span class="page-label" id="pageLabel">第 1/1 页</span>
+        <span class="page-label">
+          第 <input type="number" id="pageJump" class="page-jump" min="1" value="1" aria-label="跳到第几页"> / <span id="pageTotal">1</span> 页
+        </span>
         <button class="btn btn-sm" id="btnNextPage">下一页</button>
+        <span class="page-label" id="pageLabel">已选 0 张</span>
         <div class="spacer"></div>
         <button class="btn btn-sm btn-danger" id="btnDeleteDup"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
       </div>
@@ -318,6 +329,7 @@
   <div class="preview-box">
     <div class="preview-head">
       <span class="preview-name" id="previewName"></span>
+      <span class="preview-status" id="previewStatus">载入中…</span>
       <button class="btn btn-sm" id="btnPreviewClose"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg>关闭</button>
     </div>
     <img id="previewImg" alt="">

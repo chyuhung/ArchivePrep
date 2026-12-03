@@ -172,6 +172,8 @@ func runWebviewGUI() error {
 		"getThumb":         func(path string) string { return getThumbWebview(w, path) },
 		"getLargeThumb":    func(path string) string { return getLargeThumbWebview(w, path) },
 		"openFolder":       func(path string) { openFolder(path) },
+		// 日期目录格式的实时预览（用真实的日期渲染，保证与落盘一致）
+		"previewDateFmt": func(pattern, date string) string { return previewDateFmt(pattern, date) },
 	}
 	for name, fn := range bindings {
 		if err := w.Bind(name, fn); err != nil {
@@ -223,8 +225,9 @@ var wvState = &webviewState{}
 func onWebviewInit(w webview.WebView) {
 	w.Eval("appendLog('程序启动', 'info')")
 	wvState.w = w
-	wvState.thumbs = NewThumbCache(120)
-	wvState.thumbsBig = NewThumbCache(480)
+	wvState.thumbs = NewThumbCache(120, thumbCacheEntries)
+	// 大图预览：按高分屏窗口给足边长，用高质量重采样（不是放大的缩略图）。
+	wvState.thumbsBig = NewThumbCache(1600, previewCacheEntries)
 	// 检测工具
 	detectToolsWebview(w)
 	// 加载设置
@@ -476,7 +479,9 @@ func applySettings(w webview.WebView, data string) {
 				"var ci=document.querySelector('.ext-custom-input[data-kind=%s]'); if(ci){ ci.value=%s; }",
 				jsStr(kind), jsStr(val)))
 		case "sorter_datefmt":
-			w.Eval(fmt.Sprintf("document.getElementById('sorterDateFmt').value='%s';", jsEscape(val)))
+			// 旧版存的是下拉框的示例值（"2026-01"），这里先归一化成占位符格式，
+			// 否则“2026-01”会被当成字面目录名，所有照片都堆进同一层。
+			w.Eval(fmt.Sprintf("window.setDateFmt(%s);", jsStr(normalizeDatePattern(val))))
 		case "sorter_bytype":
 			w.Eval(fmt.Sprintf("document.getElementById('sorterByType').checked = %s == '1';", val))
 		case "sorter_copy":
@@ -552,11 +557,12 @@ func browseToolWebview(w webview.WebView, toolKey string) string {
 
 func openOutWebview(w webview.WebView) {
 	// 通过 JS 读取输出目录并调用 Go
-	w.Eval(`(function() {
+	w.Eval(`(async function() {
 		var toSource = document.getElementById('chkOutputToSource').checked;
 		var dir = '';
+		// getSrcDir 是 Go 绑定，返回 Promise，必须 await 才有值。
 		if (toSource) {
-			dir = window.getSrcDir();
+			dir = await window.getSrcDir();
 		} else {
 			dir = document.getElementById('dstPath').value;
 		}
@@ -892,6 +898,21 @@ func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) int {
 	}
 	wvState.sortItems = kept
 	return deleted
+}
+
+// previewDateFmt 用一张照片的日期渲染日期目录格式，供界面实时回显。
+// date 为 "YYYY-MM-DD"，空或非法时用今天；返回值与 BuildTarget 用的是同一套规则。
+func previewDateFmt(pattern, date string) string {
+	t := time.Now()
+	if dt, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(date), time.Local); err == nil {
+		t = dt
+	}
+	segs := dateDirSegments(formatDateDir(t, pattern))
+	if len(segs) == 0 {
+		// 与 BuildTarget 一致：整段非法时退回默认年月。
+		segs = dateDirSegments(formatDateDir(t, defaultDatePattern))
+	}
+	return strings.Join(segs, "/")
 }
 
 // getThumbWebview 返回缩略图 data URL（未就绪返回空串，前端轮询重试）。

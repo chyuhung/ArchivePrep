@@ -1,5 +1,15 @@
 // ===== 模式切换 =====
 let currentMode = 'sorter';
+
+// Go 侧的绑定是异步的：每次调用都返回 Promise。凡是需要取值的地方必须 await，
+// 否则拿到的是 Promise 对象（表现为“点了没反应”或输入框里出现 [object Promise]）。
+// 这里兜住未捕获的异常，让失败写进运行日志而不是无声消失。
+window.addEventListener('error', e => {
+  if (typeof appendLog === 'function') appendLog('界面脚本错误：' + (e.message || e), 'error');
+});
+window.addEventListener('unhandledrejection', e => {
+  if (typeof appendLog === 'function') appendLog('界面脚本错误：' + (e.reason && e.reason.message ? e.reason.message : e.reason), 'error');
+});
 function switchMode(mode) {
   currentMode = mode;
   // 供 CSS 判断当前登记册：压缩源在整理模式下不属于本次操作，置灰示弱。
@@ -11,9 +21,40 @@ function switchMode(mode) {
   // 主操作按钮统一在底部操作栏，按模式切换显示
   document.getElementById('btnStart').classList.toggle('hidden', mode !== 'compress');
   document.getElementById('btnOrganize').classList.toggle('hidden', mode !== 'sorter');
+  applyModeAvailability();
+  if (mode === 'sorter') {
+    // 灯箱刚显示出来才有尺寸，等一帧再按实际能放下的格数重排。
+    requestAnimationFrame(() => relayoutGrid());
+  }
+}
+
+// 压缩专用控件：整理模式下置灰且真正 disabled（点不动、也 Tab 不到）。
+// 「输出目录」两种模式共用（整理也要往那里写），所以始终可点。
+const COMPRESS_ONLY_IDS = [
+  'srcPath', 'btnBrowseSrcDir', 'btnBrowseSrcFile', 'btnClearSrc',
+  'chkOutputToSource', 'chkPreserveStructure', 'chkRecursive', 'chkOverwrite'
+];
+
+function applyModeAvailability() {
+  const off = currentMode !== 'compress';
+  COMPRESS_ONLY_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = off;
+  });
 }
 document.getElementById('modeBtnSorter').addEventListener('click', () => switchMode('sorter'));
 document.getElementById('modeBtnCompress').addEventListener('click', () => switchMode('compress'));
+applyModeAvailability();
+
+// 窗口尺寸变化：灯箱能放的格数变了就重排（防抖，避免拖动窗口时反复重画）
+let gridResizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(gridResizeTimer);
+  gridResizeTimer = setTimeout(() => {
+    const next = measureGrid();
+    if (next && next !== pageSize) relayoutGrid();
+  }, 160);
+});
 
 // ===== 标签页（压缩模式） =====
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -244,16 +285,16 @@ document.addEventListener('drop', e => {
 });
 
 // ===== 按钮绑定（压缩模式） =====
-document.getElementById('btnBrowseSrcDir').addEventListener('click', () => {
-  const p = window.browseSrcDir();
+document.getElementById('btnBrowseSrcDir').addEventListener('click', async () => {
+  const p = await window.browseSrcDir();
   if (p) setSrcPath(p);
 });
-document.getElementById('btnBrowseSrcFile').addEventListener('click', () => {
-  const p = window.browseSrcFile();
+document.getElementById('btnBrowseSrcFile').addEventListener('click', async () => {
+  const p = await window.browseSrcFile();
   if (p) setSrcPath(p);
 });
-document.getElementById('btnBrowseDst').addEventListener('click', () => {
-  const p = window.browseDst();
+document.getElementById('btnBrowseDst').addEventListener('click', async () => {
+  const p = await window.browseDst();
   if (p) document.getElementById('dstPath').value = p;
 });
 document.getElementById('btnClearSrc').addEventListener('click', () => window.clearSrc());
@@ -293,43 +334,209 @@ document.getElementById('linkMagick').addEventListener('click', e => { e.prevent
 document.getElementById('linkDcraw').addEventListener('click', e => { e.preventDefault(); window.openUrl('https://github.com/ncruces/dcraw/releases'); });
 
 // ===== 整理模式 =====
-const PAGE_SIZE = 24;
+// 每页数量不再写死：按灯箱当前能放下的「列 × 行」算，铺满一屏再翻页。
+// 行高在 150~210px 之间取舍，尽量让最后一行正好落在灯箱底边。
+const ROW_PREF = 168;
+const ROW_MIN = 148;
+const ROW_MAX = 216;
+const GRID_GAP = 1;
+let pageSize = 24;
 let photoItems = [];        // 全部扫描结果
 let photoSelection = {};    // path -> true
 let photoPage = 0;
 let photoAnchor = -1;       // Shift 范围选择锚点
+let lastScannedSrc = '';    // 最近一次成功扫描的源目录（空 = 还没扫过）
 
-document.getElementById('btnSorterBrowse').addEventListener('click', () => {
+// ===== 日期目录格式 =====
+// 界面只收集「占位符格式串」，真正的渲染交给 Go（previewDateFmt），
+// 这样示例与实际落盘用的是同一套规则，不会出现"预览一层、落地另一层"。
+const dateFmtInput = document.getElementById('sorterDateFmt');
+const dateFmtPreview = document.getElementById('dateFmtPreview');
+const DATE_FMT_TOKENS = /\{(yyyy|yy|mm|m|dd|d)\}/i;
+let dateFmtTimer = 0;
+
+function todayISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+}
+
+// 示例优先用已勾选（或已扫描）照片的真实日期，其次今天。
+function samplePhotoDate() {
+  const paths = Object.keys(photoSelection);
+  const pick = paths.length
+    ? photoItems.find(it => it.path === paths[0])
+    : photoItems.find(it => it.date);
+  return pick && pick.date ? pick.date : todayISO();
+}
+
+async function refreshDateFmtPreview() {
+  const pattern = dateFmtInput.value;
+  const hasToken = DATE_FMT_TOKENS.test(pattern);
+  let out = null;
+  try {
+    out = await window.previewDateFmt(pattern, samplePhotoDate());
+  } catch (e) {
+    out = null; // 绑定不可用（例如在浏览器里预览界面）：保持中性，别误报格式错
+  }
+  if (out === null) {
+    dateFmtPreview.classList.remove('bad');
+    dateFmtPreview.textContent = '→ 年-月';
+    return;
+  }
+  if (!out) {
+    dateFmtPreview.classList.add('bad');
+    dateFmtPreview.textContent = '→ 格式无效，按年-月归档';
+    return;
+  }
+  dateFmtPreview.classList.toggle('bad', !hasToken);
+  dateFmtPreview.textContent = (hasToken ? '→ ' : '→ 全部同级 · ') + out + '/';
+  dateFmtPreview.title = '整理后照片会放进「' + out + '」这一层目录';
+}
+
+function scheduleDateFmtPreview() {
+  clearTimeout(dateFmtTimer);
+  dateFmtTimer = setTimeout(refreshDateFmtPreview, 140);
+}
+
+dateFmtInput.addEventListener('input', scheduleDateFmtPreview);
+dateFmtInput.addEventListener('change', refreshDateFmtPreview);
+// 恢复设置时由 Go 调用：旧版存的 "2026-01" 之类已在 Go 侧归一化成占位符格式。
+window.setDateFmt = function (v) {
+  dateFmtInput.value = (v === null || v === undefined) ? '' : String(v);
+  refreshDateFmtPreview();
+};
+
+// 启动时先按今天算一个示例，等扫描到照片后再换成真实日期。
+refreshDateFmtPreview();
+
+document.getElementById('btnSorterBrowse').addEventListener('click', async () => {
   // 复用文件夹选择：借道压缩的浏览（Go 绑定），取目录
-  const p = window.browseSrcDir();
-  if (p) document.getElementById('sorterSrc').value = p;
+  const p = await window.browseSrcDir();
+  if (!p) return;
+  document.getElementById('sorterSrc').value = p;
+  // 换了源目录，旧的扫描结果就不作数了：清掉，等用户按「扫描照片」。
+  // （同目录重扫时保留也无意义，避免旧列表与新模式混在一起。）
+  if (p !== lastScannedSrc) clearScanResult();
 });
 
-document.getElementById('btnScan').addEventListener('click', () => {
+// 清除整理源：与压缩源的 X 一致，一次清掉源路径、扫描结果、勾选与灯箱。
+function clearScanResult() {
+  photoItems = [];
+  photoSelection = {};
+  photoPage = 0;
+  photoAnchor = -1;
+  lastScannedSrc = '';
+  const grid = document.getElementById('photoGrid');
+  grid.innerHTML = '';
+  grid.classList.add('empty');
+  updatePageLabel();
+}
+
+document.getElementById('btnClearSorterSrc').addEventListener('click', () => {
+  document.getElementById('sorterSrc').value = '';
+  clearScanResult();
+  appendLog('已清除整理源与扫描结果', 'info');
+});
+
+// 勾选「包含子文件夹」后就地重扫：用户不必再点一次「扫描照片」，
+// 子目录里的照片会直接出现在灯箱里。
+document.getElementById('sorterRecursive').addEventListener('change', () => {
+  const src = document.getElementById('sorterSrc').value.trim();
+  if (!src || !lastScannedSrc) return;
+  document.getElementById('btnScan').click();
+});
+
+document.getElementById('btnScan').addEventListener('click', async () => {
   const src = document.getElementById('sorterSrc').value.trim();
   if (!src) { alert('请先选择要整理的源文件夹（点“浏览…”或拖入窗口）。'); return; }
   const recursive = document.getElementById('sorterRecursive').checked;
   appendLog('正在扫描：' + src, 'info');
   setProgress(0, '扫描中…');
-  const items = JSON.parse(window.scanPhotos(src, recursive));
+  // 扫描走 Go 绑定，必须 await；失败时给出原因，而不是停在“扫描中…”。
+  let items = [];
+  try {
+    items = JSON.parse(await window.scanPhotos(src, recursive)) || [];
+  } catch (e) {
+    appendLog('扫描失败：' + (e && e.message ? e.message : e), 'error');
+    setProgress(0, '扫描失败');
+    return;
+  }
   photoItems = items;
   photoSelection = {};
   items.forEach(it => { if (!it.isDuplicate) photoSelection[it.path] = true; });
   photoPage = 0;
   photoAnchor = -1;
+  lastScannedSrc = src;
   renderPhotoGrid();
   const dupCount = items.filter(i => i.isDuplicate).length;
   const noDate = items.filter(i => !i.date).length;
   appendLog('扫描完成：共 ' + items.length + ' 张（重复 ' + dupCount + '，无有效日期 ' + noDate + '）', 'success');
-  setProgress(100, '共 ' + items.length + ' 张');
+  // 0 张时别只报个数：最常见的原因是照片在子文件夹里，而「包含子文件夹」没勾。
+  if (items.length === 0) {
+    appendLog(recursive
+      ? '该目录（含子文件夹）没有可识别的照片格式'
+      : '该目录第一层没有照片；照片可能在子文件夹里，勾选「包含子文件夹」再扫描一次', 'warn');
+  }
+  setProgress(items.length ? 100 : 0, '共 ' + items.length + ' 张');
+  // 有真实日期了，日期目录示例换成这张照片算出来的目录。
+  refreshDateFmtPreview();
 });
+
+// measureGrid 量出灯箱能放几列几行，并顺手把行高调到正好铺满。
+// 返回每页可放张数；容器还没布局好（隐藏中）时返回 0，表示"这次别改"。
+function measureGrid() {
+  const grid = document.getElementById('photoGrid');
+  if (grid.classList.contains('empty')) return 0;
+  const rect = grid.getBoundingClientRect();
+  if (rect.height < 60 || rect.width < 60) return 0;
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+  if (!cols) return 0;
+  const availH = rect.height - 2; // 上下 padding 各 1px
+  let rows = Math.max(1, Math.round(availH / (ROW_PREF + GRID_GAP)));
+  let rowH = (availH - (rows - 1) * GRID_GAP) / rows;
+  if (rowH > ROW_MAX && rows > 1) {
+    rows = Math.max(1, Math.ceil(availH / (ROW_MAX + GRID_GAP)));
+    rowH = (availH - (rows - 1) * GRID_GAP) / rows;
+  }
+  rowH = Math.max(ROW_MIN, Math.min(ROW_MAX, rowH));
+  grid.style.gridTemplateRows = 'repeat(' + rows + ', ' + Math.floor(rowH) + 'px)';
+  grid.style.gridAutoRows = Math.floor(rowH) + 'px';
+  return cols * rows;
+}
+
+// 窗口尺寸变化 / 切回整理模式时重排：页大小变了就重画，
+// 并把"当前页第一张"仍放在页首，别让用户跟丢位置。
+function relayoutGrid() {
+  const keepFirst = photoPage * pageSize;
+  const next = measureGrid();
+  if (!next) return;
+  pageSize = next;
+  photoPage = Math.floor(keepFirst / pageSize);
+  if (photoItems.length) renderPhotoGrid();
+}
 
 function renderPhotoGrid() {
   const grid = document.getElementById('photoGrid');
   grid.classList.toggle('empty', photoItems.length === 0);
+  // 先清空再量：旧内容撑出的滚动条会让可用宽度少一截，量出来的列数会偏少。
   grid.innerHTML = '';
-  const start = photoPage * PAGE_SIZE;
-  const pageItems = photoItems.slice(start, start + PAGE_SIZE);
+  if (photoItems.length === 0) {
+    updatePageLabel();
+    return;
+  }
+  // 按灯箱实际尺寸定页大小，再决定这一页放几张。
+  const next = measureGrid();
+  if (next && next !== pageSize) {
+    const keepFirst = photoPage * pageSize;
+    pageSize = next;
+    photoPage = Math.floor(keepFirst / pageSize);
+  }
+  const pages = Math.max(1, Math.ceil(photoItems.length / pageSize));
+  if (photoPage >= pages) photoPage = pages - 1;
+  const start = photoPage * pageSize;
+  const pageItems = photoItems.slice(start, start + pageSize);
   pageItems.forEach((it, i) => {
     const idx = start + i;
     const cell = document.createElement('div');
@@ -410,8 +617,15 @@ function renderPhotoGrid() {
 
 function loadThumb(imgEl, path) {
   let tries = 0;
-  const tick = () => {
-    const url = window.getThumb(path);
+  // getThumb 首次调用常常返回空串（缓存里还没生成），所以要重试；
+  // 但返回值是 Promise，必须 await 才能判断是不是真的有图。
+  const tick = async () => {
+    let url = '';
+    try {
+      url = (await window.getThumb(path)) || '';
+    } catch (e) {
+      url = '';
+    }
     if (url) {
       imgEl.src = url;
     } else if (tries++ < 20) {
@@ -442,15 +656,35 @@ function onPhotoClick(idx, shift) {
   });
 }
 
-function updatePageLabel() {
-  const pages = Math.max(1, Math.ceil(photoItems.length / PAGE_SIZE));
-  document.getElementById('pageLabel').textContent = '第 ' + (photoPage + 1) + '/' + pages + ' 页 · 已选 ' + Object.keys(photoSelection).length + ' 张';
+function pageCount() {
+  return Math.max(1, Math.ceil(photoItems.length / pageSize));
 }
 
-document.getElementById('btnPrevPage').addEventListener('click', () => { if (photoPage > 0) { photoPage--; renderPhotoGrid(); } });
-document.getElementById('btnNextPage').addEventListener('click', () => {
-  const pages = Math.max(1, Math.ceil(photoItems.length / PAGE_SIZE));
-  if (photoPage < pages - 1) { photoPage++; renderPhotoGrid(); }
+function updatePageLabel() {
+  const pages = pageCount();
+  const jump = document.getElementById('pageJump');
+  jump.value = photoPage + 1;
+  jump.max = pages;
+  jump.disabled = pages <= 1;
+  document.getElementById('pageTotal').textContent = pages;
+  document.getElementById('pageLabel').textContent = '已选 ' + Object.keys(photoSelection).length + ' 张';
+}
+
+// 跳到第 n 页（1 起，越界自动夹到范围内）
+function gotoPage(n) {
+  const pages = pageCount();
+  const target = Math.min(pages, Math.max(1, Math.floor(n) || 1)) - 1;
+  if (target === photoPage) { updatePageLabel(); return; }
+  photoPage = target;
+  renderPhotoGrid();
+}
+
+document.getElementById('btnPrevPage').addEventListener('click', () => gotoPage(photoPage));
+document.getElementById('btnNextPage').addEventListener('click', () => gotoPage(photoPage + 2));
+const pageJumpEl = document.getElementById('pageJump');
+pageJumpEl.addEventListener('change', () => gotoPage(parseInt(pageJumpEl.value, 10)));
+pageJumpEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); gotoPage(parseInt(pageJumpEl.value, 10)); pageJumpEl.blur(); }
 });
 
 document.getElementById('btnSelectAll').addEventListener('click', () => {
@@ -482,12 +716,13 @@ document.getElementById('btnOrganize').addEventListener('click', () => {
   if (!dest) { alert('请先在上方“输出”选择输出目录。'); return; }
   const cfg = {
     dest: dest,
-    dateFmt: document.getElementById('sorterDateFmt').value,
+    dateFmt: dateFmtInput.value.trim(),
     byType: document.getElementById('sorterByType').checked,
     copy: document.getElementById('sorterCopy').checked,
     paths: paths
   };
-  appendLog('开始整理 ' + paths.length + ' 张到 ' + dest, 'info');
+  appendLog('开始整理 ' + paths.length + ' 张到 ' + dest +
+    (cfg.dateFmt ? '（日期目录 ' + cfg.dateFmt + '）' : ''), 'info');
   setProgress(0, '整理中…');
   // 按钮状态由 Go 在参数校验通过后设置，避免校验失败时按钮永久停在“整理中…”。
   window.organizePhotos(JSON.stringify(cfg));
@@ -507,7 +742,7 @@ window.onOrganizeDone = function(movedPaths, copyMode) {
   document.getElementById('btnOrganize').dataset.running = 'false';
 };
 
-document.getElementById('btnDeleteDup').addEventListener('click', function() {
+document.getElementById('btnDeleteDup').addEventListener('click', async function() {
   // 分组：按 dupGroup 聚合整组（含保留项），每组保留第一张（扫描顺序）。
   // Go 侧已为保留项也写入 dupGroup，只按 isDuplicate 分组会漏掉保留项，
   // 导致每组残留一张重复文件。
@@ -519,31 +754,60 @@ document.getElementById('btnDeleteDup').addEventListener('click', function() {
   Object.values(groups).forEach(g => g.slice(1).forEach(it => toDelete.push(it.path)));
   if (toDelete.length === 0) { alert('没有可删除的重复项。'); return; }
   if (!confirm('将删除 ' + toDelete.length + ' 张重复照片（每组保留第一张），不可恢复。确认？')) return;
-  const n = window.deleteDuplicates(JSON.stringify(toDelete));
+  let n = 0;
+  try {
+    n = await window.deleteDuplicates(JSON.stringify(toDelete));
+  } catch (e) {
+    appendLog('删除重复项失败：' + (e && e.message ? e.message : e), 'error');
+    return;
+  }
   appendLog('已删除 ' + n + ' 张重复照片', 'success');
   photoItems = photoItems.filter(it => !toDelete.includes(it.path));
   photoSelection = {};
   renderPhotoGrid();
 });
 
-// 大图预览
+// 大图预览：灯箱里看一张放大的印样。
+// Go 侧要按原图重采样，通常要几百毫秒，所以先开灯箱显示"载入中"。
+// previewToken 用来作废上一次的轮询：连点两张时，先返回的旧图不能盖掉新图。
+let previewToken = 0;
+
 function previewPhoto(it) {
+  const token = ++previewToken;
   const overlay = document.getElementById('previewOverlay');
-  document.getElementById('previewName').textContent = it.name;
   const img = document.getElementById('previewImg');
+  const status = document.getElementById('previewStatus');
+  document.getElementById('previewName').textContent = it.name;
+  img.removeAttribute('src');
+  status.textContent = '载入中…';
+  status.classList.remove('idle');
+  overlay.classList.remove('hidden');
+
   let tries = 0;
-  const tick = () => {
-    const url = window.getLargeThumb(it.path);
-    if (url) { img.src = url; overlay.classList.remove('hidden'); }
-    else if (tries++ < 20) setTimeout(tick, 300);
+  const tick = async () => {
+    if (token !== previewToken) return;
+    let url = '';
+    try { url = (await window.getLargeThumb(it.path)) || ''; } catch (e) { url = ''; }
+    if (token !== previewToken) return; // 期间又打开了别的照片
+    if (url) {
+      img.src = url;
+      status.classList.add('idle');
+    } else if (tries++ < 40) {
+      setTimeout(tick, 250);
+    } else {
+      status.textContent = '没有可用的预览';
+    }
   };
   tick();
 }
 document.getElementById('btnPreviewClose').addEventListener('click', () => {
+  previewToken++;
   document.getElementById('previewOverlay').classList.add('hidden');
 });
 document.getElementById('previewOverlay').addEventListener('click', e => {
-  if (e.target.id === 'previewOverlay') document.getElementById('previewOverlay').classList.add('hidden');
+  if (e.target.id !== 'previewOverlay') return;
+  previewToken++;
+  document.getElementById('previewOverlay').classList.add('hidden');
 });
 
 // ===== 辅助函数（压缩模式） =====
@@ -718,7 +982,7 @@ window.buildSettingsIni = function() {
 
   // 整理模式设置（输出目录与压缩模式共用 dst，不再单独存一份）
   kv('sorter_src', document.getElementById('sorterSrc').value);
-  kv('sorter_datefmt', document.getElementById('sorterDateFmt').value);
+  kv('sorter_datefmt', document.getElementById('sorterDateFmt').value.trim() || '{yyyy}-{mm}');
   kv('sorter_bytype', checked('sorterByType'));
   kv('sorter_copy', checked('sorterCopy'));
   kv('sorter_recursive', checked('sorterRecursive'));
