@@ -105,7 +105,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 		}
 		// “音频直接复制”遇到源音频编码不被 MP4 容器支持（如 opus/flac）时，
 		// 自动回退为音频重新编码，避免用户逐个文件看到失败。
-		if cfg.VideoAudioCopy && strings.Contains(msg, "is not supported") {
+		if cfg.VideoAudioCopy && audioCopyUnsupported(msg) {
 			backup := cfg.VideoAudioCopy
 			cfg.VideoAudioCopy = false
 			retryArgs := buildFFmpegArgs(cfg, srcFile, dstFile)
@@ -135,6 +135,29 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 	}
 	copyMetadata(srcFile, dstFile, kindVideo)
 	return res
+}
+
+// audioCopyUnsupported 判断 ffmpeg 报错是否属于「-c:a copy 的源音频装不进 MP4 容器」。
+// 各版本 ffmpeg 的措辞不同，这里按关键字兜住常见几种：
+//   - Could not find tag for codec opus in stream #1, codec not currently supported in container
+//   - Codec ... is not supported in container mp4
+//   - Unsupported codec ...
+//
+// 只认这几种，避免把无关的编码失败也当成容器不兼容（误判会白白多编码一次）。
+func audioCopyUnsupported(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, p := range []string{
+		"is not supported",
+		"not currently supported in container",
+		"not supported in container",
+		"could not find tag for codec",
+		"unsupported codec",
+	} {
+		if strings.Contains(m, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildFFmpegArgs(cfg Config, src, dst string) []string {

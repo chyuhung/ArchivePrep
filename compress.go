@@ -121,10 +121,15 @@ func (cfg Config) kindOfPath(path string) mediaKind {
 // 也要其所属大类型处于启用状态。
 func (cfg Config) extAllowed(ext string) bool {
 	ext = strings.ToLower(ext)
-	if cfg.EnabledExts != nil && !cfg.EnabledExts[ext] {
+	if !cfg.typeEnabled(cfg.kindOfPath("x" + ext)) {
 		return false
 	}
-	return cfg.typeEnabled(cfg.kindOfPath("x" + ext))
+	if cfg.EnabledExts == nil || cfg.EnabledExts[ext] {
+		return true
+	}
+	// 内置但界面没有单独列出的后缀（.mxf/.vob/.x3f/.ape 等）按大类放行，
+	// 即界面语义上的“其他”项，避免这些格式被白名单静默漏掉。
+	return miscExtSet[ext]
 }
 
 // 排除预设置：archive 按扩展名、cache 按路径中的目录名判断。
@@ -389,6 +394,25 @@ func (c *Config) validate() error {
 	return nil
 }
 
+// excludeWithoutFFmpeg 在缺少 ffmpeg 时把视频/音频从本次任务里剔除，返回要提示的文案。
+// 前端已按置灰状态排除过一次，这里是兜底：直接调用核心逻辑、或处理途中工具被移走时，
+// 也不至于让整批文件逐个报“未找到 ffmpeg”，最后以失败收场。
+func excludeWithoutFFmpeg(cfg *Config, tools Tools) []string {
+	if tools.HasFFmpeg() {
+		return nil
+	}
+	var msgs []string
+	if cfg.EnableVideo {
+		msgs = append(msgs, "未找到 ffmpeg：本次跳过视频文件（可在「依赖工具」页指定 ffmpeg.exe）")
+	}
+	if cfg.EnableAudio {
+		msgs = append(msgs, "未找到 ffmpeg：本次跳过音频文件（可在「依赖工具」页指定 ffmpeg.exe）")
+	}
+	cfg.EnableVideo = false
+	cfg.EnableAudio = false
+	return msgs
+}
+
 type srcItem struct {
 	src string
 	rel string
@@ -568,6 +592,11 @@ func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
 	}
 
 	tools := DiscoverTools().resolve(cfg)
+
+	// 缺 ffmpeg 时视频/音频无法处理，先把它们从本次任务里剔掉并说明原因。
+	for _, msg := range excludeWithoutFFmpeg(&cfg, tools) {
+		reportWarn(rep, msg)
+	}
 
 	files, dirs, err := classifySources(cfg)
 	if err != nil {

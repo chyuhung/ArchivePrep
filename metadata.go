@@ -462,7 +462,9 @@ func verbatimTIFFExif(data []byte) []byte {
 		}
 	}
 	visit(ifd0, 0)
-	if n <= 8 || n+6+2 > 0xFFFF {
+	// n 由文件里的偏移量推算而来。截断或损坏的文件（尤其是头 256KB 之外还有
+	// 元数据的 RAW）可能算出超过实际长度的 n，直接切片会越界 panic，这里一并挡掉。
+	if n <= 8 || n > len(data) || n+6+2 > 0xFFFF {
 		return nil
 	}
 	buf := make([]byte, n)

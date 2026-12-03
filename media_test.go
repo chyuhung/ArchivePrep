@@ -155,6 +155,87 @@ func TestBuildFFmpegArgs(t *testing.T) {
 	}
 }
 
+func TestAudioCopyUnsupported(t *testing.T) {
+	// 真实 ffmpeg 在不同版本/编码下的报错措辞，都应触发回退重编码。
+	unsupported := []string{
+		"[mp4 @ 0000021c8f4b1c00] Could not find tag for codec opus in stream #1, codec not currently supported in container",
+		"[mp4 @ 000001] Could not find tag for codec flac in stream #1, codec not currently supported in container",
+		// 实际 stderr 常是两行连在一起，第二行单独看并不指向容器。
+		"Could not find tag for codec opus in stream #1, codec not currently supported in container\n" +
+			"Could not write header for output file #0 (incorrect codec parameters ?): Invalid argument",
+		"Codec opus is not supported in container mp4",
+		"Unsupported codec opus in MP4",
+	}
+	for _, msg := range unsupported {
+		if !audioCopyUnsupported(msg) {
+			t.Errorf("应判定为容器不兼容，却未命中：%q", msg)
+		}
+	}
+
+	// 与容器无关的失败不能被误判，否则会多做一次注定失败的编码。
+	supported := []string{
+		"Invalid data found when processing input",
+		"Error while opening encoder for output stream #0:0 - maybe incorrect parameters such as bit_rate, rate, width or height",
+		"moov atom not found",
+		"No space left on device",
+	}
+	for _, msg := range supported {
+		if audioCopyUnsupported(msg) {
+			t.Errorf("不应判定为容器不兼容：%q", msg)
+		}
+	}
+}
+func TestExcludeWithoutFFmpeg(t *testing.T) {
+	cfg := Config{EnableImage: true, EnableVideo: true, EnableAudio: true}
+	msgs := excludeWithoutFFmpeg(&cfg, Tools{})
+	if len(msgs) != 2 {
+		t.Fatalf("提示条数 = %d, want 2: %v", len(msgs), msgs)
+	}
+	if cfg.EnableVideo || cfg.EnableAudio {
+		t.Fatalf("缺 ffmpeg 时视频/音频应从本次任务剔除: %+v", cfg)
+	}
+	if !cfg.EnableImage {
+		t.Fatal("图片类型不应受影响")
+	}
+
+	// 有 ffmpeg 时不得改动配置，也不产生提示。
+	cfg2 := Config{EnableVideo: true}
+	if msgs := excludeWithoutFFmpeg(&cfg2, Tools{FFmpeg: `C:\bin\ffmpeg.exe`}); len(msgs) != 0 || !cfg2.EnableVideo {
+		t.Fatalf("有 ffmpeg 时不应剔除: msgs=%v cfg=%+v", msgs, cfg2)
+	}
+}
+
+func TestExtAllowedMiscFallback(t *testing.T) {
+	// 界面上没有“其他”复选框：内置但未单独列出的后缀，应跟随所属大类放行。
+	on := Config{EnableVideo: true, EnabledExts: map[string]bool{".mp4": true}}
+	for _, ext := range []string{".mxf", ".vob", ".divx", ".ogv"} {
+		if !on.extAllowed(ext) {
+			t.Errorf("%s 应作为「其他」跟随视频大类放行", ext)
+		}
+	}
+	if on.extAllowed(".mp4") == false {
+		t.Fatal(".mp4 已勾选，应放行")
+	}
+	// 具名但未勾选的后缀不能被“其他”规则带进来。
+	if on.extAllowed(".mov") {
+		t.Error(".mov 未勾选时不应处理")
+	}
+	// 大类关闭时，「其他」也要一并拦住。
+	off := Config{EnableVideo: false, EnabledExts: map[string]bool{".mp4": true}}
+	if off.extAllowed(".mxf") {
+		t.Error("视频大类已关闭，.mxf 不应处理")
+	}
+	// 音频与 RAW 同样适用。
+	aud := Config{EnableAudio: true, EnabledExts: map[string]bool{".mp3": true}}
+	if !aud.extAllowed(".ape") {
+		t.Error(".ape 应作为「其他」跟随音频大类放行")
+	}
+	raw := Config{EnableRaw: true, EnabledExts: map[string]bool{".arw": true}}
+	if !raw.extAllowed(".x3f") {
+		t.Error(".x3f 应作为「其他」跟随 RAW 大类放行")
+	}
+}
+
 func TestBuildFFmpegArgsAudioCopy(t *testing.T) {
 	args := buildFFmpegArgs(Config{VideoAudioCopy: true}, "in.mp4", "out.mp4")
 	joined := ""

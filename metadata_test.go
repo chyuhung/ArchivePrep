@@ -227,3 +227,25 @@ func TestExtractTIFFExifNonTIFF(t *testing.T) {
 		t.Fatalf("nil should yield nil")
 	}
 }
+
+// TestVerbatimTIFFExifTruncated 覆盖“元数据偏移超出实际长度”的截断文件：
+// 旧实现会按推算出的 n 直接 data[:n]，越界 panic；现在应安全返回并退回结构化路径。
+func TestVerbatimTIFFExifTruncated(t *testing.T) {
+	le := binary.LittleEndian
+	buf := make([]byte, 40)
+	copy(buf, "II")
+	le.PutUint16(buf[2:], 42)
+	le.PutUint32(buf[4:], 8)       // IFD0
+	le.PutUint16(buf[8:], 1)       // 条目数
+	le.PutUint16(buf[10:], 0x0100) // 宽度
+	le.PutUint16(buf[12:], 3)      // SHORT
+	le.PutUint32(buf[14:], 60000)  // 计数被夸大 → n 远超真实长度
+	le.PutUint16(buf[18:], 0)
+	le.PutUint32(buf[22:], 0) // 无下一个 IFD
+
+	if seg := verbatimTIFFExif(buf); seg != nil {
+		t.Fatalf("越界数据不应产出 EXIF，得到 %d 字节", len(seg))
+	}
+	// 整条链路也不能崩。
+	_ = extractTIFFExif(buf)
+}

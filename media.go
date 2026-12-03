@@ -231,6 +231,19 @@ func miscExts(k mediaKind) []string {
 	return out
 }
 
+// miscExtSet 是所有“内置、但界面上没有单独列出的”扩展名（.mxf/.vob/.x3f/.ape 等）。
+// 界面没有对应的“其他”复选框，若它们也走白名单校验就永远无法被处理；
+// 因此校验时对这批后缀按所属大类放行，等同于隐式的“其他”选项。
+var miscExtSet = func() map[string]bool {
+	m := map[string]bool{}
+	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
+		for _, e := range miscExts(k) {
+			m[e] = true
+		}
+	}
+	return m
+}()
+
 func kindOf(name string) mediaKind {
 	ext := strings.ToLower(filepath.Ext(name))
 	switch {

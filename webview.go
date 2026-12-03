@@ -45,6 +45,10 @@ func (r *webviewReporter) OnStart(total int) {
 	}
 }
 
+func (r *webviewReporter) OnWarn(msg string) {
+	r.eval(fmt.Sprintf("appendLog(%s, 'warn')", jsStr(msg)))
+}
+
 func (r *webviewReporter) OnResult(done, total int, res jobResult) {
 	var logExpr string
 	r.mu.Lock()
@@ -55,6 +59,10 @@ func (r *webviewReporter) OnResult(done, total int, res jobResult) {
 			jsStr(fmt.Sprintf("错误: %s: %v", res.src, res.err)))
 	case res.skipped:
 		r.skipped++
+		// 跳过也要留痕：否则用户只能看到“跳过 N 个”，无法知道是哪些文件、
+		// 为什么没处理（最常见原因是目标已存在且未勾选覆盖）。
+		logExpr = fmt.Sprintf("appendLog(%s, 'info')",
+			jsStr(fmt.Sprintf("跳过: %s（输出已存在，未勾选「覆盖」）", res.src)))
 	default:
 		r.ok++
 		line := fmt.Sprintf("完成: %s -> %s", res.src, res.dst)
@@ -462,10 +470,11 @@ func applySettings(w webview.WebView, data string) {
 					w.Eval(fmt.Sprintf("document.getElementById('sorterSrc').value='%s';", jsEscape(val)))
 				}
 			}
-		case "sorter_dst":
-			if val != "" {
-				w.Eval(fmt.Sprintf("document.getElementById('sorterDst').value='%s';", jsEscape(val)))
-			}
+		case "custom_image", "custom_raw", "custom_video", "custom_audio":
+			kind := strings.TrimPrefix(key, "custom_")
+			w.Eval(fmt.Sprintf(
+				"var ci=document.querySelector('.ext-custom-input[data-kind=%s]'); if(ci){ ci.value=%s; }",
+				jsStr(kind), jsStr(val)))
 		case "sorter_datefmt":
 			w.Eval(fmt.Sprintf("document.getElementById('sorterDateFmt').value='%s';", jsEscape(val)))
 		case "sorter_bytype":

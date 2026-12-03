@@ -117,10 +117,17 @@ window.refreshExtGroups = function() {
   if (window.updateParamSummary) window.updateParamSummary();
 };
 
+// ffmpeg 是否可用。上下文置灰、参数摘要、提交配置三处都用这一个判断：
+// 之前摘要用“状态为可用”、置灰用“路径非空且可用”，口径不一，会出现
+// “界面说本次跳过、实际仍把视频/音频提交上去”的情况。
+function ffmpegAvailable() {
+  const el = document.getElementById('tool_ffmpeg');
+  const st = document.getElementById('status_ffmpeg');
+  return !!(el && el.value.trim() !== '' && st && st.className.includes('ok'));
+}
+
 window.refreshContext = function() {
-  const ffmpegEl = document.getElementById('tool_ffmpeg');
-  const statusEl = document.getElementById('status_ffmpeg');
-  const ffmpegOk = !!(ffmpegEl && ffmpegEl.value !== '' && statusEl && statusEl.className.includes('ok'));
+  const ffmpegOk = ffmpegAvailable();
   const videoGroup = document.getElementById('ext_group_video');
   const audioGroup = document.getElementById('ext_group_audio');
   const videoOn = !!(videoGroup && videoGroup.querySelectorAll('.ext-box input:checked').length > 0);
@@ -133,6 +140,8 @@ window.refreshContext = function() {
     const g = document.getElementById('ext_group_' + kind);
     if (g) g.classList.toggle('disabled', !ffmpegOk);
   });
+  // ffmpeg 状态变化会影响“本次”摘要里说的内容，顺手同步一次。
+  if (window.updateParamSummary) window.updateParamSummary();
 };
 
 // ===== 参数摘要：把这次要执行的参数写成一句话 =====
@@ -147,10 +156,7 @@ function initParamSummary() {
     const e = document.getElementById(id);
     return e ? e.value : '';
   };
-  const ffmpegReady = () => {
-    const st = document.getElementById('status_ffmpeg');
-    return !!(st && st.className.indexOf('ok') >= 0);
-  };
+  const ffmpegReady = ffmpegAvailable;
   window.updateParamSummary = function() {
     const parts = [];
     if (on('image') || on('raw')) {
@@ -222,13 +228,19 @@ document.addEventListener('dragleave', e => { if (e.target === document.document
 document.addEventListener('drop', e => {
   e.preventDefault();
   document.body.classList.remove('drag-over');
-  if (e.dataTransfer.files.length > 0) {
-    const paths = Array.from(e.dataTransfer.files).map(f => f.path);
-    window.onDropFiles(paths);
-    // 整理模式的源也同步（拖入的是文件夹时）
-    const dirs = paths.filter(p => p && !/\.[a-z0-9]{2,5}$/i.test(p));
-    if (dirs.length > 0) document.getElementById('sorterSrc').value = dirs[0];
+  const files = Array.from(e.dataTransfer.files || []);
+  if (files.length === 0) return;
+  // WebView2 不向页面暴露拖入文件的真实路径（File.path 是 Electron 的扩展，
+  // 这里恒为 undefined）。取不到路径时说清楚，而不是静默什么都不发生。
+  const paths = files.map(f => f.path).filter(p => typeof p === 'string' && p);
+  if (paths.length === 0) {
+    appendLog('拖放未生效：当前窗口读不到拖入文件的路径，请用「文件夹…」按钮选择', 'warn');
+    return;
   }
+  window.onDropFiles(paths);
+  // 整理模式的源也同步（拖入的是文件夹时）
+  const dirs = paths.filter(p => !/\.[a-z0-9]{2,5}$/i.test(p));
+  if (dirs.length > 0) document.getElementById('sorterSrc').value = dirs[0];
 });
 
 // ===== 按钮绑定（压缩模式） =====
@@ -577,11 +589,17 @@ function isoOrNull(value, offsetMs) {
 function collectConfig() {
   const enabledExts = {};
   const customKind = {};
+  const ffmpegOk = ffmpegAvailable();
+  // 缺 ffmpeg 时视频/音频不该入队：界面上它们已置灰，若仍按勾选态提交，
+  // 整批文件会在运行时逐个报“未找到 ffmpeg”，最后以失败收场。
+  const skipKind = kind => !ffmpegOk && (kind === 'video' || kind === 'audio');
   document.querySelectorAll('.ext-box input:checked').forEach(cb => {
+    if (skipKind(cb.dataset.kind)) return;
     enabledExts[cb.dataset.ext] = true;
   });
   document.querySelectorAll('.ext-custom-input').forEach(inp => {
     const kind = inp.dataset.kind;
+    if (skipKind(kind)) return;
     inp.value.split(',').forEach(e => {
       e = e.trim().toLowerCase();
       if (e && !e.startsWith('.')) e = '.' + e;
@@ -596,7 +614,7 @@ function collectConfig() {
   const excludePatterns = document.getElementById('excludeRules').value
     .split(/[;\n\r]/).map(s => s.trim()).filter(s => s);
 
-  const kindOn = kind => document.getElementById('ext_group_' + kind).querySelectorAll('.ext-box input:checked').length > 0;
+  const kindOn = kind => !skipKind(kind) && document.getElementById('ext_group_' + kind).querySelectorAll('.ext-box input:checked').length > 0;
   const imgOn = kindOn('image');
   const rawOn = kindOn('raw');
   const vidOn = kindOn('video');
@@ -698,9 +716,8 @@ window.buildSettingsIni = function() {
   kv('sources', paths.join('\t'));
   kv('dst', document.getElementById('dstPath').value);
 
-  // 整理模式设置
+  // 整理模式设置（输出目录与压缩模式共用 dst，不再单独存一份）
   kv('sorter_src', document.getElementById('sorterSrc').value);
-  kv('sorter_dst', document.getElementById('dstPath').value);
   kv('sorter_datefmt', document.getElementById('sorterDateFmt').value);
   kv('sorter_bytype', checked('sorterByType'));
   kv('sorter_copy', checked('sorterCopy'));

@@ -20,3 +20,14 @@ type Reporter interface {
 	OnResult(done, total int, r jobResult)
 	OnFinish(stats Stats)
 }
+
+// warnReporter 是 Reporter 的可选扩展：输出一条提示，不计入失败。
+type warnReporter interface {
+	OnWarn(msg string)
+}
+
+func reportWarn(rep Reporter, msg string) {
+	if r, ok := rep.(warnReporter); ok {
+		r.OnWarn(msg)
+	}
+}
