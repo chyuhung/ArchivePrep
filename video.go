@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// fileProgressReporter 是 Reporter 的可选扩展：报告单个文件的处理进度（0-100）。
+type fileProgressReporter interface {
+	OnFileProgress(src string, pct float64)
+}
+
+func reportFileProgress(rep Reporter, src string, pct float64) {
+	if r, ok := rep.(fileProgressReporter); ok {
+		r.OnFileProgress(src, pct)
+	}
+}
+
+func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tools Tools, rep Reporter, fi os.FileInfo) jobResult {
+	res := jobResult{src: srcFile, dst: dstFile}
+
+	if !cfg.Overwrite {
+		if _, err := os.Stat(dstFile); err == nil {
+			res.skipped = true
+			return res
+		}
+	}
+	if !tools.HasFFmpeg() {
+		res.err = errors.New("未找到 ffmpeg，无法压缩视频（请在界面中指定 ffmpeg.exe 路径）")
+		return res
+	}
+
+	srcInfo := fi
+	if srcInfo == nil {
+		var err error
+		srcInfo, err = os.Stat(srcFile)
+		if err != nil {
+			res.err = fmt.Errorf("读取源文件失败: %v", err)
+			return res
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dstFile), 0755); err != nil {
+		res.err = fmt.Errorf("创建输出目录失败: %v", err)
+		return res
+	}
+
+	total := probeDuration(ctx, tools.FFprobe, srcFile)
+
+	cmd := exec.CommandContext(ctx, tools.FFmpeg, buildFFmpegArgs(cfg, srcFile, dstFile)...)
+	hideConsole(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		res.err = fmt.Errorf("ffmpeg 启动失败: %v", err)
+		return res
+	}
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+
+	if err := cmd.Start(); err != nil {
+		res.err = fmt.Errorf("ffmpeg 启动失败: %v", err)
+		return res
+	}
+
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	lastPct := -1.0
+	for scan.Scan() {
+		key, val, ok := strings.Cut(scan.Text(), "=")
+		if !ok {
+			continue
+		}
+		if key == "out_time_ms" || key == "out_time_us" {
+			us, perr := strconv.ParseInt(val, 10, 64)
+			if perr != nil || total <= 0 {
+				continue
+			}
+			pct := float64(us) / 1e6 / total * 100
+			if pct > 100 {
+				pct = 100
+			}
+			if pct-lastPct >= 1 {
+				lastPct = pct
+				reportFileProgress(rep, srcFile, pct)
+			}
+		}
+	}
+
+	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			res.err = errors.New("已取消")
+			return res
+		}
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		// “音频直接复制”遇到源音频编码不被 MP4 容器支持（如 opus/flac）时，
+		// 自动回退为音频重新编码，避免用户逐个文件看到失败。
+		if cfg.VideoAudioCopy && strings.Contains(msg, "is not supported") {
+			backup := cfg.VideoAudioCopy
+			cfg.VideoAudioCopy = false
+			retryArgs := buildFFmpegArgs(cfg, srcFile, dstFile)
+			cfg.VideoAudioCopy = backup
+
+			cmd2 := exec.CommandContext(ctx, tools.FFmpeg, retryArgs...)
+			hideConsole(cmd2)
+			var errBuf2 bytes.Buffer
+			cmd2.Stderr = &errBuf2
+			if err := cmd2.Run(); err == nil {
+				if dstInfo, err := os.Stat(dstFile); err == nil {
+					res.saved = srcInfo.Size() - dstInfo.Size()
+				}
+				copyMetadata(srcFile, dstFile, kindVideo)
+				res.note = "音频已重新编码（源音频编码不被 MP4 容器支持）"
+				return res
+			}
+			res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg+"\n"+errBuf2.String(), 4))
+			return res
+		}
+		res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg, 4))
+		return res
+	}
+
+	if dstInfo, err := os.Stat(dstFile); err == nil {
+		res.saved = srcInfo.Size() - dstInfo.Size()
+	}
+	copyMetadata(srcFile, dstFile, kindVideo)
+	return res
+}
+
+func buildFFmpegArgs(cfg Config, src, dst string) []string {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src}
+
+	if cfg.MaxDim > 0 {
+		args = append(args, "-vf",
+			fmt.Sprintf("scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2", cfg.MaxDim, cfg.MaxDim))
+	}
+
+	crf := cfg.VideoCRF
+	if crf <= 0 {
+		crf = 23
+	}
+	preset := strings.TrimSpace(cfg.VideoPreset)
+	if preset == "" {
+		preset = "veryfast"
+	}
+	args = append(args,
+		"-c:v", "libx264",
+		"-preset", preset,
+		"-crf", strconv.Itoa(crf),
+		"-pix_fmt", "yuv420p",
+	)
+
+	if cfg.VideoAudioCopy {
+		args = append(args, "-c:a", "copy")
+	} else {
+		args = append(args, "-c:a", "aac", "-b:a", "128k")
+	}
+
+	return append(args, "-progress", "pipe:1", "-nostats", "-map_metadata", "0", "-movflags", "+faststart", dst)
+}
+
+func probeDuration(ctx context.Context, ffprobe, src string) float64 {
+	if ffprobe == "" {
+		return 0
+	}
+	cmd := exec.CommandContext(ctx, ffprobe,
+		"-v", "error",
+		"-show_entries", "format=duration",
+		"-of", "default=nw=1:nk=1",
+		src)
+	hideConsole(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || f <= 0 {
+		return 0
+	}
+	return f
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
+}

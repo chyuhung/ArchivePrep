@@ -1,0 +1,713 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"image/color"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KarpelesLab/gowebp"
+	"github.com/disintegration/imaging"
+)
+
+func TestKindOf(t *testing.T) {
+	cases := map[string]mediaKind{
+		"a.JPG":  kindImage,
+		"b.jpeg": kindImage,
+		"c.png":  kindImage,
+		"d.tiff": kindImage,
+		"x.arw":  kindRaw,
+		"y.CR3":  kindRaw,
+		"z.nef":  kindRaw,
+		"m.mp4":  kindVideo,
+		"n.AVI":  kindVideo,
+		"o.mkv":  kindVideo,
+		"r.mp3":  kindAudio,
+		"s.M4A":  kindAudio,
+		"t.flac": kindAudio,
+		"u.wav":  kindAudio,
+		"p.txt":  kindUnknown,
+		"q":      kindUnknown,
+	}
+	for name, want := range cases {
+		if got := kindOf(name); got != want {
+			t.Errorf("kindOf(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+var tinyJPEG = []byte{0xFF, 0xD8, 0x01, 0x02, 0x03, 0xFF, 0xD9}
+
+// buildTIFFWithPreview 构造一个含 JPEGInterchangeFormat 预览的最小 TIFF。
+func buildTIFFWithPreview(preview []byte) []byte {
+	const ifdOff = 8
+	const ifdSize = 2 + 2*12 + 4 // count + 2 entries + next off
+	jpegOff := ifdOff + ifdSize
+
+	buf := make([]byte, jpegOff+len(preview))
+	buf[0], buf[1] = 'I', 'I'
+	binary.LittleEndian.PutUint16(buf[2:], 42)
+	binary.LittleEndian.PutUint32(buf[4:], ifdOff)
+
+	binary.LittleEndian.PutUint16(buf[ifdOff:], 2)
+	e := ifdOff + 2
+	binary.LittleEndian.PutUint16(buf[e:], 0x0201)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(jpegOff))
+	e += 12
+	binary.LittleEndian.PutUint16(buf[e:], 0x0202)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(len(preview)))
+
+	copy(buf[jpegOff:], preview)
+	return buf
+}
+
+func TestTiffEmbeddedJPEG(t *testing.T) {
+	data := buildTIFFWithPreview(tinyJPEG)
+	got := tiffEmbeddedJPEG(data)
+	if len(got) != len(tinyJPEG) {
+		t.Fatalf("got %d bytes, want %d", len(got), len(tinyJPEG))
+	}
+	for i := range got {
+		if got[i] != tinyJPEG[i] {
+			t.Fatalf("embedded jpeg mismatch at %d", i)
+		}
+	}
+}
+
+func TestTiffEmbeddedJPEGBigEndian(t *testing.T) {
+	const ifdOff = 8
+	const ifdSize = 2 + 12 + 4
+	jpegOff := ifdOff + ifdSize
+	buf := make([]byte, jpegOff+len(tinyJPEG))
+	buf[0], buf[1] = 'M', 'M'
+	binary.BigEndian.PutUint16(buf[2:], 42)
+	binary.BigEndian.PutUint32(buf[4:], ifdOff)
+	binary.BigEndian.PutUint16(buf[ifdOff:], 1)
+	e := ifdOff + 2
+	binary.BigEndian.PutUint16(buf[e:], 0x0201)
+	binary.BigEndian.PutUint16(buf[e+2:], 4)
+	binary.BigEndian.PutUint32(buf[e+4:], 1)
+	binary.BigEndian.PutUint32(buf[e+8:], uint32(jpegOff))
+	binary.BigEndian.PutUint16(buf[e+12:], 0xFFFF) // wrong tag intentionally ignored
+	copy(buf[jpegOff:], tinyJPEG)
+
+	// 该 IFD 没有长度标签，应返回 nil。
+	if got := tiffEmbeddedJPEG(buf); got != nil {
+		t.Fatalf("expected nil without length tag, got %d bytes", len(got))
+	}
+}
+
+func TestScanLargestJPEG(t *testing.T) {
+	small := []byte{0xFF, 0xD8, 0x00, 0xFF, 0xD9}
+	large := make([]byte, 200)
+	large[0], large[1] = 0xFF, 0xD8
+	large[len(large)-2], large[len(large)-1] = 0xFF, 0xD9
+	data := append([]byte{0x00, 0x11}, small...)
+	data = append(data, []byte{0x22, 0x33}...)
+	data = append(data, large...)
+
+	got := scanLargestJPEG(data)
+	if len(got) != len(large) {
+		t.Fatalf("got %d bytes, want %d", len(got), len(large))
+	}
+}
+
+func TestExtractEmbeddedJPEGFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sample.arw")
+	if err := os.WriteFile(p, buildTIFFWithPreview(tinyJPEG), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := extractEmbeddedJPEG(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(tinyJPEG) {
+		t.Fatalf("got %d bytes, want %d", len(got), len(tinyJPEG))
+	}
+}
+
+func TestBuildFFmpegArgs(t *testing.T) {
+	cfg := Config{MaxDim: 1280, VideoCRF: 20, VideoPreset: "fast"}
+	args := buildFFmpegArgs(cfg, "in.avi", "out.mp4")
+
+	if args[len(args)-1] != "out.mp4" {
+		t.Fatalf("last arg = %q, want out.mp4", args[len(args)-1])
+	}
+	joined := ""
+	for _, a := range args {
+		joined += a + "\n"
+	}
+	for _, want := range []string{"libx264", "-crf\n20", "-preset\nfast", "scale=w=1280:h=1280", "-c:a\naac"} {
+		if !contains(joined, want) {
+			t.Errorf("args missing %q, got:\n%s", want, joined)
+		}
+	}
+}
+
+func TestBuildFFmpegArgsAudioCopy(t *testing.T) {
+	args := buildFFmpegArgs(Config{VideoAudioCopy: true}, "in.mp4", "out.mp4")
+	joined := ""
+	for _, a := range args {
+		joined += a + "\n"
+	}
+	if !contains(joined, "-c:a\ncopy") {
+		t.Errorf("expected audio copy, got:\n%s", joined)
+	}
+}
+
+func TestDiscoverToolsExplicitDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg.exe"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tools := DiscoverTools(dir)
+	if tools.FFmpeg != filepath.Join(dir, "ffmpeg.exe") {
+		t.Fatalf("FFmpeg = %q, want %q", tools.FFmpeg, filepath.Join(dir, "ffmpeg.exe"))
+	}
+}
+
+func TestInWindowsDir(t *testing.T) {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	if !inWindowsDir(filepath.Join(root, "System32", "convert.exe")) {
+		t.Errorf("System32\\convert.exe 应被识别为系统目录")
+	}
+	if inWindowsDir(filepath.Join(t.TempDir(), "convert.exe")) {
+		t.Errorf("临时目录下的 convert.exe 不应被识别为系统目录")
+	}
+}
+
+func TestMatchInDirCaseInsensitiveWildcard(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "FFmpeg-master-win64-gpl.EXE"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := matchInDir(dir, exeNames("ffmpeg"))
+	if got == "" || !strings.EqualFold(filepath.Base(got), "FFmpeg-master-win64-gpl.EXE") {
+		t.Fatalf("matchInDir = %q, want the ffmpeg-* file", got)
+	}
+}
+
+func TestMatchInDirPrefersExact(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"ffmpeg-master.exe", "ffmpeg.exe", "ffmpeg-build-tools.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := matchInDir(dir, exeNames("ffmpeg"))
+	if filepath.Base(got) != "ffmpeg.exe" {
+		t.Fatalf("matchInDir = %q, want ffmpeg.exe", got)
+	}
+}
+
+func TestMatchInDirIgnoresNonExecutable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg-version.txt"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := matchInDir(dir, exeNames("ffmpeg")); got != "" {
+		t.Fatalf("matchInDir = %q, want empty", got)
+	}
+}
+
+func TestCollectSubdirs(t *testing.T) {
+	root := t.TempDir()
+	want := filepath.Join(root, "bin", "ffmpeg-9.0", "bin")
+	if err := os.MkdirAll(want, 0755); err != nil {
+		t.Fatal(err)
+	}
+	got := collectSubdirs(filepath.Join(root, "bin"), 4, 100)
+	found := false
+	for _, d := range got {
+		if d == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("collectSubdirs 未包含 %q：%v", want, got)
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRawEmbeddedPreviewEndToEnd(t *testing.T) {
+	var jbuf bytes.Buffer
+	img := imaging.New(64, 48, color.NRGBA{R: 120, G: 180, B: 60, A: 255})
+	if err := imaging.Encode(&jbuf, img, imaging.JPEG); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "shot.arw"), buildTIFFWithPreview(jbuf.Bytes()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "out")
+
+	cfg := Config{SrcPaths: []string{srcDir}, DstPath: dst, Ratio: 1, Quality: 80, MaxDim: 32, Workers: 1, Recursive: true, EnableRaw: true}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "shot.jpg")); err != nil {
+		t.Fatalf("missing raw output: %v", err)
+	}
+	// 未安装 dcraw/ImageMagick 时应回退到内嵌预览，并在统计中体现。
+	tools := DiscoverTools()
+	if tools.DCraw == "" && tools.Magick == "" {
+		if rep.stats.RawPreview != 1 || rep.stats.RawFull != 0 {
+			t.Fatalf("RawPreview=%d RawFull=%d, want 1/0", rep.stats.RawPreview, rep.stats.RawFull)
+		}
+	}
+}
+
+func TestVideoEndToEnd(t *testing.T) {
+	tools := DiscoverTools()
+	if !tools.HasFFmpeg() {
+		t.Skip("ffmpeg 不可用，跳过视频端到端测试")
+	}
+
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(srcDir, "clip.mp4")
+	gen := exec.Command(tools.FFmpeg,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=2:size=640x480:rate=15",
+		"-pix_fmt", "yuv420p", in)
+	hideConsole(gen)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("生成测试视频失败: %v\n%s", err, out)
+	}
+
+	dst := filepath.Join(dir, "out")
+	cfg := Config{
+		SrcPaths: []string{srcDir}, DstPath: dst,
+		Ratio: 1, Quality: 80, MaxDim: 320, Workers: 1, Recursive: true,
+		EnableVideo: true, VideoCRF: 30,
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok (results=%v)", rep.stats.OK, rep.stats.Failed, rep.results)
+	}
+	fi, err := os.Stat(filepath.Join(dst, "clip.mp4"))
+	if err != nil {
+		t.Fatalf("missing video output: %v", err)
+	}
+	if fi.Size() == 0 {
+		t.Fatal("video output is empty")
+	}
+}
+
+// buildExifAPP1 构造只含 Orientation 标签的最小 EXIF APP1 段（小端）。
+func buildExifAPP1(orient uint16) []byte {
+	order := binary.LittleEndian
+	tiff := make([]byte, 26)
+	copy(tiff[0:2], []byte{'I', 'I'})
+	order.PutUint16(tiff[2:4], 0x002A)
+	order.PutUint32(tiff[4:8], 8)
+	order.PutUint16(tiff[8:10], 1)
+	e := 10
+	order.PutUint16(tiff[e:], 0x0112)
+	order.PutUint16(tiff[e+2:], 3)
+	order.PutUint32(tiff[e+4:], 1)
+	order.PutUint16(tiff[e+8:], orient)
+
+	payload := append([]byte("Exif\x00\x00"), tiff...)
+	seg := []byte{0xFF, 0xE1, 0, 0}
+	binary.BigEndian.PutUint16(seg[2:4], uint16(len(payload)+2))
+	return append(seg, payload...)
+}
+
+func TestJpegExifRoundTrip(t *testing.T) {
+	seg := buildExifAPP1(6)
+	jpeg := append([]byte{0xFF, 0xD8}, seg...)
+	jpeg = append(jpeg, 0xFF, 0xD9)
+
+	got := jpegExifSegment(jpeg)
+	if !bytes.Equal(got, seg) {
+		t.Fatalf("jpegExifSegment mismatch:\n got %x\nwant %x", got, seg)
+	}
+
+	// 二次注入应替换旧 EXIF 而不是叠加。
+	dst := injectJPEGExif(jpeg, seg)
+	count := 0
+	for _, s := range splitSegments(dst) {
+		if len(s) > 0 && s[0] == 0xFF && s[1] == 0xE1 {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("EXIF segments = %d, want 1\n%x", count, dst)
+	}
+}
+
+func TestSetEXIFOrientation(t *testing.T) {
+	seg := buildExifAPP1(6)
+	out := setEXIFOrientation(seg, 1)
+	payload := out[10:]
+	if got := binary.LittleEndian.Uint16(payload[10+8:]); got != 1 {
+		t.Fatalf("orientation = %d, want 1", got)
+	}
+	if seg[10+10+8] == out[10+10+8] && binary.LittleEndian.Uint16(seg[10+10+8:]) == 1 {
+		t.Fatal("原段不应被就地修改")
+	}
+}
+
+func splitSegments(jpeg []byte) [][]byte {
+	var segs [][]byte
+	i := 2
+	for i+3 < len(jpeg) {
+		if jpeg[i] != 0xFF {
+			break
+		}
+		if jpeg[i+1] == 0xDA {
+			break
+		}
+		l := int(binary.BigEndian.Uint16(jpeg[i+2 : i+4]))
+		segs = append(segs, jpeg[i:i+2+l])
+		i += 2 + l
+	}
+	return segs
+}
+
+func TestCompressImagePreservesMetadata(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "photo.jpg")
+
+	var buf bytes.Buffer
+	img := imaging.New(80, 60, color.NRGBA{R: 30, G: 90, B: 200, A: 255})
+	if err := imaging.Encode(&buf, img, imaging.JPEG, imaging.JPEGQuality(95)); err != nil {
+		t.Fatal(err)
+	}
+	seg := buildExifAPP1(6)
+	jpeg := injectJPEGExif(buf.Bytes(), seg)
+	if err := os.WriteFile(src, jpeg, 0644); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2019, 5, 4, 3, 2, 1, 0, time.Local)
+	if err := os.Chtimes(src, want, want); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dir, "out")
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80, Workers: 1, EnableImage: true}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressImage(context.Background(), cfg, &testReporter{}); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(dst, "photo.jpg")
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotExif := jpegExifSegment(data)
+	wantExif := setEXIFOrientation(seg, 1)
+	if !bytes.Equal(gotExif, wantExif) {
+		t.Fatalf("EXIF 未按预期复制（含方向重置）:\n got %x\nwant %x", gotExif, wantExif)
+	}
+	fi, err := os.Stat(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.ModTime().Equal(want) {
+		t.Fatalf("修改时间 = %v, want %v", fi.ModTime(), want)
+	}
+}
+
+func TestBuildAudioArgs(t *testing.T) {
+	args, err := buildAudioArgs(Config{AudioFormat: "mp3", AudioBitrate: 192}, "in.wav", "out.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args[len(args)-1] != "out.mp3" {
+		t.Fatalf("last arg = %q, want out.mp3", args[len(args)-1])
+	}
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{"libmp3lame", "-b:a\n192k", "-vn"} {
+		if !contains(joined, want) {
+			t.Errorf("args missing %q, got:\n%s", want, joined)
+		}
+	}
+
+	lossless, err := buildAudioArgs(Config{AudioFormat: "flac", AudioBitrate: 320}, "in.wav", "out.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(lossless, "\n"), "-b:a") {
+		t.Fatal("lossless flac should ignore bitrate")
+	}
+
+	if _, err := buildAudioArgs(Config{AudioFormat: "mp4"}, "a.wav", "b.mp4"); err == nil {
+		t.Fatal("unsupported audio format should error")
+	}
+
+	def, err := buildAudioArgs(Config{}, "in.wav", "out.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(def, "\n"), "libmp3lame") {
+		t.Fatal("empty format should default to mp3")
+	}
+}
+
+func TestAudioEndToEnd(t *testing.T) {
+	tools := DiscoverTools()
+	if !tools.HasFFmpeg() {
+		t.Skip("ffmpeg 不可用，跳过音频端到端测试")
+	}
+
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(srcDir, "tone.wav")
+	gen := exec.Command(tools.FFmpeg,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		in)
+	hideConsole(gen)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("生成测试音频失败: %v\n%s", err, out)
+	}
+
+	dst := filepath.Join(dir, "out")
+	cfg := Config{
+		SrcPaths: []string{srcDir}, DstPath: dst,
+		Ratio: 1, Quality: 80, Workers: 1, Recursive: true,
+		EnableAudio: true, AudioFormat: "mp3", AudioBitrate: 128,
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	fi, err := os.Stat(filepath.Join(dst, "tone.mp3"))
+	if err != nil {
+		t.Fatalf("missing audio output: %v", err)
+	}
+	if fi.Size() == 0 {
+		t.Fatal("audio output is empty")
+	}
+}
+
+func TestImageFormatConversion(t *testing.T) {
+	src := t.TempDir()
+	writeTestImage(t, filepath.Join(src, "a.png"))
+	dst := filepath.Join(t.TempDir(), "out")
+
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80,
+		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "jpg"}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	out := filepath.Join(dst, "a.jpg")
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("missing jpg output: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "a.png")); err == nil {
+		t.Fatal("原 png 不应作为输出保留")
+	}
+	img, err := imaging.Open(out)
+	if err != nil {
+		t.Fatalf("打开转换输出失败: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 40 || b.Dy() != 30 {
+		t.Fatalf("尺寸 = %v, want 40x30", b)
+	}
+}
+
+func TestImageFormatWebPOutput(t *testing.T) {
+	src := t.TempDir()
+	writeTestImage(t, filepath.Join(src, "a.png"))
+	dst := filepath.Join(t.TempDir(), "out")
+
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80,
+		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "webp"}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dst, "a.webp")
+	fi, err := os.Stat(out)
+	if err != nil {
+		t.Fatalf("missing webp output: %v", err)
+	}
+	if fi.Size() == 0 {
+		t.Fatal("webp output is empty")
+	}
+	// 借助已注册的 golang.org/x/image/webp 解码器读回。
+	img, err := imaging.Open(out)
+	if err != nil {
+		t.Fatalf("解码 webp 输出失败: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 40 || b.Dy() != 30 {
+		t.Fatalf("尺寸 = %v, want 40x30", b)
+	}
+}
+
+func TestWebPOutputFromJPEG(t *testing.T) {
+	src := t.TempDir()
+	writeTestImage(t, filepath.Join(src, "photo.jpg")) // JPEG 解码为 *image.YCbCr
+	dst := filepath.Join(t.TempDir(), "out")
+
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80,
+		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "webp"}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	out := filepath.Join(dst, "photo.webp")
+	if fi, err := os.Stat(out); err != nil {
+		t.Fatalf("missing webp output: %v", err)
+	} else if fi.Size() == 0 {
+		t.Fatal("webp output is empty")
+	}
+	if _, err := imaging.Open(out); err != nil {
+		t.Fatalf("解码 webp 输出失败: %v", err)
+	}
+}
+
+func TestWebPInputConversion(t *testing.T) {
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := gowebp.Encode(&buf, imaging.New(24, 18, color.NRGBA{R: 20, G: 160, B: 90, A: 255}),
+		&gowebp.Options{Lossy: true, Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "pic.webp"), buf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dir, "out")
+	cfg := Config{SrcPaths: []string{srcDir}, DstPath: dst, Ratio: 1, Quality: 80,
+		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "png"}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "pic.png")); err != nil {
+		t.Fatalf("missing png output: %v", err)
+	}
+}
+
+func TestRawSavedUsesOriginalSize(t *testing.T) {
+	var jbuf bytes.Buffer
+	img := imaging.New(64, 48, color.NRGBA{R: 120, G: 180, B: 60, A: 255})
+	if err := imaging.Encode(&jbuf, img, imaging.JPEG); err != nil {
+		t.Fatal(err)
+	}
+	raw := buildTIFFWithPreview(jbuf.Bytes())
+	raw = append(raw, make([]byte, 30000)...) // 放大原始 RAW，使“节省”非平凡
+
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rawPath := filepath.Join(srcDir, "shot.arw")
+	if err := os.WriteFile(rawPath, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	srcFi, err := os.Stat(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dir, "out")
+	// 指向不存在的工具，强制走“内嵌预览”路径，保证测试与是否安装 dcraw/magick 无关。
+	cfg := Config{SrcPaths: []string{srcDir}, DstPath: dst, Ratio: 1, Quality: 80,
+		Workers: 1, Recursive: true, EnableRaw: true,
+		DCrawPath: filepath.Join(dir, "no-dcraw.exe"), MagickPath: filepath.Join(dir, "no-magick.exe")}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.stats.OK != 1 {
+		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
+	}
+	outFi, err := os.Stat(filepath.Join(dst, "shot.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := srcFi.Size() - outFi.Size()
+	if rep.stats.Saved != want {
+		t.Fatalf("Saved=%d, want %d（原始 RAW=%d 输出=%d）", rep.stats.Saved, want, srcFi.Size(), outFi.Size())
+	}
+}
