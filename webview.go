@@ -232,35 +232,70 @@ func detectToolsWebview(w webview.WebView) {
 		w.Eval(fmt.Sprintf("appendLog('工作目录: %s', 'info')", jsEscape(wd)))
 		w.Eval(fmt.Sprintf("appendLog('检测工具: ffmpeg=%s, ffprobe=%s, dcraw=%s, magick=%s', 'info')",
 			jsEscape(t.FFmpeg), jsEscape(t.FFprobe), jsEscape(t.DCraw), jsEscape(t.Magick)))
-		setToolPath(w, "ffmpeg", t.FFmpeg, true, true)
-		setToolPath(w, "ffprobe", t.FFprobe, false, true)
-		setToolPath(w, "dcraw", t.DCraw, false, true)
-		setToolPath(w, "magick", t.Magick, false, true)
+		// 自动检测只填充非手动字段：用户已指定的路径不被覆盖，
+		// 状态标记按最终生效路径计算（含手动路径），避免误判“缺失”。
+		w.Eval(mergeDetectedToolJS("ffmpeg", t.FFmpeg, true))
+		w.Eval(mergeDetectedToolJS("ffprobe", t.FFprobe, false))
+		w.Eval(mergeDetectedToolJS("dcraw", t.DCraw, false))
+		w.Eval(mergeDetectedToolJS("magick", t.Magick, false))
 		// 工具可用性变化后同步“视频/音频参数置灰”状态。
 		w.Eval("window.refreshContext && window.refreshContext();")
 	})
 }
 
-// setToolPath 填充工具路径并标记来源（auto=true 为自动探测，不应持久化；
-// 用户手动浏览选择的路径需要持久化）。
-func setToolPath(w webview.WebView, key, path string, required, auto bool) {
-	statusClass := "optional"
-	statusText := "可选"
-	color := "var(--text-hint)"
-	if path != "" {
-		statusClass = "ok"
-		statusText = "可用"
-		color = "var(--success)"
-	} else if required {
-		statusClass = "missing"
-		statusText = "缺失"
-		color = "var(--danger)"
+// toolStatusJS 生成同步工具状态标记（文字 / class / 颜色）的 JS。
+// path 为 nil 时由 JS 局部变量 path 决定状态，用于自动检测的合并脚本。
+func toolStatusJS(key string, path *string, required bool) string {
+	okText, okClass, okColor := "可用", "ok", "var(--success)"
+	noneText, noneClass, noneColor := "可选", "optional", "var(--text-hint)"
+	if required {
+		noneText, noneClass, noneColor = "缺失", "missing", "var(--danger)"
 	}
+	if path == nil {
+		return fmt.Sprintf("var s=document.getElementById(%s); if(s){ if(path){ s.textContent=%s; s.className='tool-status '+%s; s.style.color=%s; } else { s.textContent=%s; s.className='tool-status '+%s; s.style.color=%s; } }",
+			jsStr("status_"+key), jsStr(okText), jsStr(okClass), jsStr(okColor),
+			jsStr(noneText), jsStr(noneClass), jsStr(noneColor))
+	}
+	statusClass, statusText, color := noneClass, noneText, noneColor
+	if *path != "" {
+		statusClass, statusText, color = okClass, okText, okColor
+	}
+	return fmt.Sprintf("var s=document.getElementById(%s); if(s){s.textContent=%s; s.className='tool-status '+%s; s.style.color=%s;}",
+		jsStr("status_"+key), jsStr(statusText), jsStr(statusClass), jsStr(color))
+}
+
+// toolPathJS 生成填充工具路径并标记来源的 JS。
+// 约定：'1' = 自动检测，'0' = 手动指定，必须与 ui/app.js 中
+// buildSettingsIni 的 el.dataset.auto === '1' 保持一致，否则自动检测的
+// 路径会被当成手动路径持久化，下次启动又反过来覆盖新的检测结果。
+func toolPathJS(key, path string, auto bool) string {
+	flag := "0"
+	if auto {
+		flag = "1"
+	}
+	return fmt.Sprintf("var el=document.getElementById(%s); if(el){ el.value=%s; el.dataset.auto=%s; }",
+		jsStr("tool_"+key), jsStr(path), jsStr(flag))
+}
+
+// setToolPath 强制填充工具路径并同步状态（用于手动浏览选择）。
+func setToolPath(w webview.WebView, key, path string, required, auto bool) {
 	w.Dispatch(func() {
-		w.Eval(fmt.Sprintf("var el = document.getElementById('tool_%s'); if(el){ el.value='%s'; el.dataset.auto=%t; }", key, jsEscape(path), auto))
-		w.Eval(fmt.Sprintf("var s = document.getElementById('status_%s'); if(s) { s.textContent = '%s'; s.className = 'tool-status %s'; s.style.color = '%s'; }",
-			key, statusText, statusClass, color))
+		w.Eval(toolPathJS(key, path, auto))
+		w.Eval(toolStatusJS(key, &path, required))
 	})
+}
+
+// mergeDetectedToolJS 生成自动检测脚本：只填充非手动指定的字段。
+// 用户手动选择的路径（dataset.auto==='0'）不会被覆盖，即使本次未检测到该工具；
+// 状态标记按最终生效的路径计算，避免“已指定却显示缺失”。
+func mergeDetectedToolJS(key, detected string, required bool) string {
+	return fmt.Sprintf(`(function(){
+		var el=document.getElementById(%s);
+		var manual=!!(el && el.dataset.auto==='0' && el.value!=='');
+		var path=manual ? el.value : %s;
+		if(el && !manual){ el.value=path; el.dataset.auto='1'; }
+		%s
+	})();`, jsStr("tool_"+key), jsStr(detected), toolStatusJS(key, nil, required))
 }
 
 func loadSettingsWebview(w webview.WebView) {
@@ -391,9 +426,11 @@ func applySettings(w webview.WebView, data string) {
 			}
 		case "ffmpeg", "ffprobe", "dcraw", "magick":
 			// 只有手动指定的路径才覆盖自动探测结果；空值不能清空已检测到的工具，
-			// 否则视频/音频参数会被错误置灰。
+			// 否则视频/音频参数会被错误置灰。恢复路径时必须同步状态标记，
+			// 否则 refreshContext 仍按自动检测时的“缺失”判断，把参数组置灰。
 			if val != "" {
-				w.Eval(fmt.Sprintf("var el=document.getElementById('tool_%s'); if(el){ el.value='%s'; el.dataset.auto='0'; }", key, jsEscape(val)))
+				w.Eval(toolPathJS(key, val, false))
+				w.Eval(toolStatusJS(key, &val, key == "ffmpeg"))
 			}
 		case "exts_image", "exts_raw", "exts_video", "exts_audio":
 			kind := strings.TrimPrefix(key, "exts_")

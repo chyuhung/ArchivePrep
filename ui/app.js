@@ -2,6 +2,8 @@
 let currentMode = 'sorter';
 function switchMode(mode) {
   currentMode = mode;
+  // 供 CSS 判断当前登记册：压缩源在整理模式下不属于本次操作，置灰示弱。
+  document.getElementById('app').dataset.mode = mode;
   document.getElementById('mode-sorter').classList.toggle('hidden', mode !== 'sorter');
   document.getElementById('mode-compress').classList.toggle('hidden', mode !== 'compress');
   document.getElementById('modeBtnSorter').classList.toggle('active', mode === 'sorter');
@@ -112,6 +114,7 @@ window.refreshExtGroups = function() {
     g.classList.toggle('all-off', !any);
   });
   refreshContext();
+  if (window.updateParamSummary) window.updateParamSummary();
 };
 
 window.refreshContext = function() {
@@ -132,6 +135,50 @@ window.refreshContext = function() {
   });
 };
 
+// ===== 参数摘要：把这次要执行的参数写成一句话 =====
+function initParamSummary() {
+  const el = document.getElementById('paramSummary');
+  if (!el) return;
+  const on = kind => {
+    const g = document.getElementById('ext_group_' + kind);
+    return !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
+  };
+  const val = id => {
+    const e = document.getElementById(id);
+    return e ? e.value : '';
+  };
+  const ffmpegReady = () => {
+    const st = document.getElementById('status_ffmpeg');
+    return !!(st && st.className.indexOf('ok') >= 0);
+  };
+  window.updateParamSummary = function() {
+    const parts = [];
+    if (on('image') || on('raw')) {
+      const maxDim = parseInt(val('maxSlider'), 10) || 0;
+      parts.push('图片 ' + val('ratioSlider') + '% · 质量 ' + val('qualitySlider') +
+        ' · ' + (maxDim > 0 ? '最长边 ' + maxDim + 'px' : '原尺寸') +
+        ' · ' + (val('imageFormat') ? val('imageFormat') : '原格式'));
+    }
+    // 勾了视频/音频但 ffmpeg 不可用时，别承诺做不到的事。
+    if ((on('video') || on('audio')) && !ffmpegReady()) {
+      parts.push('视频/音频缺 ffmpeg，本次跳过');
+    } else {
+      if (on('video')) {
+        const copy = document.getElementById('chkAudioCopy');
+        parts.push('视频 CRF ' + val('crfSlider') + (copy && copy.checked ? ' · 音频直拷' : ''));
+      }
+      if (on('audio')) {
+        parts.push('音频 ' + val('audioFormat') + ' ' + val('audioBitrate') + ' kbps');
+      }
+    }
+    el.textContent = parts.length ? parts.join('　｜　') : '还没有选中任何媒体类型';
+  };
+  const tab = document.getElementById('tab-params');
+  tab.addEventListener('input', window.updateParamSummary);
+  tab.addEventListener('change', window.updateParamSummary);
+  window.updateParamSummary();
+}
+
 document.querySelectorAll('.ext-group-title').forEach(title => {
   title.addEventListener('click', () => {
     const group = title.parentElement;
@@ -144,13 +191,14 @@ document.querySelectorAll('.ext-group-title').forEach(title => {
   });
 });
 refreshExtGroups();
+initParamSummary();
 
 // ===== 依赖工具 =====
 const tools = [
-  { key: 'ffmpeg', label: 'ffmpeg（视频）', required: true },
-  { key: 'ffprobe', label: 'ffprobe（时长）', required: false },
-  { key: 'dcraw', label: 'dcraw（RAW）', required: false },
-  { key: 'magick', label: 'magick（RAW）', required: false }
+  { key: 'ffmpeg', label: 'ffmpeg', required: true },
+  { key: 'ffprobe', label: 'ffprobe', required: false },
+  { key: 'dcraw', label: 'dcraw', required: false },
+  { key: 'magick', label: 'magick', required: false }
 ];
 const toolRowsEl = document.getElementById('toolRows');
 tools.forEach(t => {
@@ -291,25 +339,58 @@ function renderPhotoGrid() {
     }
     const check = document.createElement('span');
     check.className = 'photo-check';
-    check.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
+    check.innerHTML = '<svg class="icon"><use href="#i-check" xlink:href="#i-check"/></svg>';
     thumb.appendChild(check);
     cell.appendChild(thumb);
 
     const meta = document.createElement('div');
     meta.className = 'photo-meta';
+    const line = document.createElement('div');
+    line.className = 'photo-line';
     const name = document.createElement('div');
     name.className = 'photo-name';
     name.textContent = it.name;
     name.title = it.path;
+    // 帧号：印样上的行号，跨页连续。
+    const frame = document.createElement('span');
+    frame.className = 'photo-frame';
+    frame.textContent = String(idx + 1).padStart(3, '0');
+    line.appendChild(name);
+    line.appendChild(frame);
     const date = document.createElement('div');
     date.className = 'photo-date' + (it.date ? '' : ' no-date');
-    date.textContent = it.date ? (it.date + (it.dateSource && it.dateSource !== 'EXIF' ? ' · ' + it.dateSource : '')) : '无有效日期';
-    meta.appendChild(name);
+    if (it.date) {
+      // 日期本身用等宽数字；来源只在不是 EXIF 时标出——那是"推定"的日期。
+      const dateVal = document.createElement('span');
+      dateVal.className = 'photo-date-val';
+      dateVal.textContent = it.date;
+      date.appendChild(dateVal);
+      if (it.dateSource && it.dateSource !== 'EXIF') {
+        const src = document.createElement('span');
+        src.className = 'photo-date-src';
+        src.textContent = it.dateSource;
+        src.title = '该日期取自 ' + it.dateSource + '，不是拍摄时间';
+        date.appendChild(src);
+      }
+    } else {
+      date.textContent = '无有效日期';
+    }
+    meta.appendChild(line);
     meta.appendChild(date);
     cell.appendChild(meta);
 
     cell.addEventListener('click', e => onPhotoClick(idx, e.shiftKey));
     cell.addEventListener('dblclick', () => previewPhoto(it));
+    // 键盘也能勾选：空格/回车切换本帧，Tab 逐帧走。
+    cell.tabIndex = 0;
+    cell.setAttribute('role', 'checkbox');
+    cell.setAttribute('aria-checked', photoSelection[it.path] ? 'true' : 'false');
+    cell.addEventListener('keydown', e => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        onPhotoClick(idx, false);
+      }
+    });
     grid.appendChild(cell);
   });
   updatePageLabel();
@@ -343,7 +424,9 @@ function onPhotoClick(idx, shift) {
   // 局部更新该页单元格样式
   document.querySelectorAll('.photo-cell').forEach(c => {
     const i = parseInt(c.dataset.idx);
-    c.classList.toggle('selected', !!photoSelection[photoItems[i].path]);
+    const on = !!photoSelection[photoItems[i].path];
+    c.classList.toggle('selected', on);
+    c.setAttribute('aria-checked', on ? 'true' : 'false');
   });
 }
 
@@ -360,12 +443,12 @@ document.getElementById('btnNextPage').addEventListener('click', () => {
 
 document.getElementById('btnSelectAll').addEventListener('click', () => {
   photoItems.forEach(it => { photoSelection[it.path] = true; });
-  document.querySelectorAll('.photo-cell').forEach(c => c.classList.add('selected'));
+  document.querySelectorAll('.photo-cell').forEach(c => { c.classList.add('selected'); c.setAttribute('aria-checked', 'true'); });
   updatePageLabel();
 });
 document.getElementById('btnSelectNone').addEventListener('click', () => {
   photoSelection = {};
-  document.querySelectorAll('.photo-cell').forEach(c => c.classList.remove('selected'));
+  document.querySelectorAll('.photo-cell').forEach(c => { c.classList.remove('selected'); c.setAttribute('aria-checked', 'false'); });
   updatePageLabel();
 });
 document.getElementById('btnSelectNonDup').addEventListener('click', () => {
@@ -373,7 +456,9 @@ document.getElementById('btnSelectNonDup').addEventListener('click', () => {
   photoItems.forEach(it => { if (!it.isDuplicate) photoSelection[it.path] = true; });
   document.querySelectorAll('.photo-cell').forEach(c => {
     const i = parseInt(c.dataset.idx);
-    c.classList.toggle('selected', !!photoSelection[photoItems[i].path]);
+    const on = !!photoSelection[photoItems[i].path];
+    c.classList.toggle('selected', on);
+    c.setAttribute('aria-checked', on ? 'true' : 'false');
   });
   updatePageLabel();
 });

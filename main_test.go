@@ -653,3 +653,70 @@ func TestSliderSetupJS(t *testing.T) {
 		t.Fatal("非数字值应被拒绝")
 	}
 }
+
+// 工具状态脚本必须按最终生效路径计算，不能只看自动检测结果。
+func TestToolStatusJS(t *testing.T) {
+	empty := ""
+	manual := `C:\Tools\ffmpeg.exe`
+
+	missing := toolStatusJS("ffmpeg", &empty, true)
+	if !strings.Contains(missing, `"缺失"`) || !strings.Contains(missing, `'tool-status '+`) {
+		t.Fatalf("必填工具为空应显示缺失: %s", missing)
+	}
+	if !strings.Contains(missing, `"var(--danger)"`) {
+		t.Fatalf("缺失状态应使用危险色: %s", missing)
+	}
+
+	ok := toolStatusJS("ffmpeg", &manual, true)
+	if !strings.Contains(ok, `"可用"`) || !strings.Contains(ok, `"ok"`) {
+		t.Fatalf("手动路径应显示可用: %s", ok)
+	}
+
+	optional := toolStatusJS("dcraw", &empty, false)
+	if !strings.Contains(optional, `"可选"`) || strings.Contains(optional, `"缺失"`) {
+		t.Fatalf("可选工具为空应显示可选: %s", optional)
+	}
+}
+
+// 自动检测合并脚本必须保留用户手动指定的路径，并按最终路径刷新状态。
+func TestMergeDetectedToolJSPreservesManualPath(t *testing.T) {
+	js := mergeDetectedToolJS("ffmpeg", "", true)
+	if !strings.Contains(js, `el.dataset.auto==='0' && el.value!==''`) {
+		t.Fatalf("未识别手动路径: %s", js)
+	}
+	if !strings.Contains(js, `var path=manual ? el.value :`) {
+		t.Fatalf("手动路径未生效: %s", js)
+	}
+	// 自动检测为空时，状态脚本必须动态判断（不能写死“缺失”）。
+	if !strings.Contains(js, `if(path){`) || !strings.Contains(js, `"缺失"`) {
+		t.Fatalf("状态未随最终路径计算: %s", js)
+	}
+}
+
+// Windows 路径注入 JS 时必须正确转义反斜杠与引号。
+func TestJSStrEscapesWindowsPath(t *testing.T) {
+	got := jsStr(`C:\Tools\ffmpeg.exe`)
+	want := `"C:\\Tools\\ffmpeg.exe"`
+	if got != want {
+		t.Fatalf("jsStr = %q, want %q", got, want)
+	}
+}
+
+// 自动/手动标记的前后端约定必须一致：'1'=自动，'0'=手动。
+func TestToolPathJSAutoFlag(t *testing.T) {
+	auto := toolPathJS("ffmpeg", `C:\Tools\ffmpeg.exe`, true)
+	if !strings.Contains(auto, `el.dataset.auto="1"`) {
+		t.Fatalf("自动检测应标记 '1'（前端按此判断）: %s", auto)
+	}
+	manual := toolPathJS("ffmpeg", `C:\Tools\ffmpeg.exe`, false)
+	if !strings.Contains(manual, `el.dataset.auto="0"`) {
+		t.Fatalf("手动指定应标记 '0': %s", manual)
+	}
+	data, err := os.ReadFile(filepath.Join("ui", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `el.dataset.auto === '1'`) {
+		t.Fatal("前端自动标记约定已变化，请同步 Go 侧 toolPathJS")
+	}
+}
