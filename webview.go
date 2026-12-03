@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,26 +31,28 @@ var appJS string
 
 // webviewReporter 将处理结果推送到前端 JS。
 type webviewReporter struct {
-	w    webview.WebView
-	mu   sync.Mutex
-	total int
+	w                   webview.WebView
+	mu                  sync.Mutex
+	total               int
 	ok, skipped, failed int
 }
 
 func (r *webviewReporter) OnStart(total int) {
 	r.total = total
-	r.eval(fmt.Sprintf("setProgress(0, '共 %d 个文件待处理')", total))
+	r.eval(fmt.Sprintf("setProgress(0, %s)", jsStr(fmt.Sprintf("共 %d 个文件待处理", total))))
 	if total == 0 {
 		r.eval("appendLog('未找到可处理的文件', 'warn')")
 	}
 }
 
 func (r *webviewReporter) OnResult(done, total int, res jobResult) {
+	var logExpr string
 	r.mu.Lock()
 	switch {
 	case res.err != nil:
 		r.failed++
-		r.eval(fmt.Sprintf("appendLog('错误: %s: %v', 'error')", res.src, res.err))
+		logExpr = fmt.Sprintf("appendLog(%s, 'error')",
+			jsStr(fmt.Sprintf("错误: %s: %v", res.src, res.err)))
 	case res.skipped:
 		r.skipped++
 	default:
@@ -58,18 +61,25 @@ func (r *webviewReporter) OnResult(done, total int, res jobResult) {
 		if res.note != "" {
 			line += "  [" + res.note + "]"
 		}
-		r.eval("appendLog('" + jsEscape(line) + "', 'success')")
+		logExpr = fmt.Sprintf("appendLog(%s, 'success')", jsStr(line))
 	}
 	pct := 0
 	if total > 0 {
 		pct = done * 100 / total
 	}
+	// 计数读取与递增必须在同一临界区内，避免竞态导致统计错乱。
+	progressExpr := fmt.Sprintf("setProgress(%d, %s)", pct, jsStr(fmt.Sprintf(
+		"%d%% (%d/%d)  成功 %d 跳过 %d 失败 %d", pct, done, total, r.ok, r.skipped, r.failed)))
 	r.mu.Unlock()
-	r.eval(fmt.Sprintf("setProgress(%d, '%d%% (%d/%d)  成功 %d 跳过 %d 失败 %d')", pct, pct, done, total, r.ok, r.skipped, r.failed))
+	if logExpr != "" {
+		r.eval(logExpr)
+	}
+	r.eval(progressExpr)
 }
 
 func (r *webviewReporter) OnFileProgress(src string, pct float64) {
-	r.eval(fmt.Sprintf("setProgress(%.0f, '处理中：%s（%.0f%%）')", pct, filepath.Base(src), pct))
+	text := fmt.Sprintf("处理中：%s（%.0f%%）", filepath.Base(src), pct)
+	r.eval(fmt.Sprintf("setProgress(%.0f, %s)", pct, jsStr(text)))
 }
 
 func (r *webviewReporter) OnFinish(stats Stats) {
@@ -77,13 +87,16 @@ func (r *webviewReporter) OnFinish(stats Stats) {
 		return
 	}
 	if stats.RawFull+stats.RawPreview > 0 {
-		r.eval(fmt.Sprintf("appendLog('RAW：全解码 %d 个，内嵌预览 %d 个（预览图分辨率较低）', 'info')", stats.RawFull, stats.RawPreview))
+		text := fmt.Sprintf("RAW：全解码 %d 个，内嵌预览 %d 个（预览图分辨率较低）", stats.RawFull, stats.RawPreview)
+		r.eval(fmt.Sprintf("appendLog(%s, 'info')", jsStr(text)))
 	}
-	r.eval(fmt.Sprintf("appendLog('完成: 共 %d 个，成功 %d，跳过 %d，失败 %d，节省 %s，耗时 %s', 'success')",
+	text := fmt.Sprintf("完成: 共 %d 个，成功 %d，跳过 %d，失败 %d，节省 %s，耗时 %s",
 		stats.Total, stats.OK, stats.Skipped, stats.Failed,
-		humanBytes(stats.Saved), stats.Elapsed.Round(time.Millisecond)))
-	r.eval(fmt.Sprintf("setProgress(100, '完成：成功 %d · 跳过 %d · 失败 %d · 节省 %s')",
-		stats.OK, stats.Skipped, stats.Failed, humanBytes(stats.Saved)))
+		humanBytes(stats.Saved), stats.Elapsed.Round(time.Millisecond))
+	r.eval(fmt.Sprintf("appendLog(%s, 'success')", jsStr(text)))
+	text = fmt.Sprintf("完成：成功 %d · 跳过 %d · 失败 %d · 节省 %s",
+		stats.OK, stats.Skipped, stats.Failed, humanBytes(stats.Saved))
+	r.eval(fmt.Sprintf("setProgress(100, %s)", jsStr(text)))
 }
 
 func (r *webviewReporter) eval(js string) {
@@ -124,12 +137,8 @@ func runWebviewGUI() error {
 	w.SetTitle(fmt.Sprintf("ArchivePrep v%s", version))
 	w.SetSize(1000, 780, webview.HintNone)
 
-	// 将 CSS 和 JS 内联到 HTML 中，避免注入时机问题
-	fullHTML := "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"UTF-8\"><style>" +
-		styleCSS + "</style></head><body>" +
-		strings.ReplaceAll(indexHTML, `<link rel="stylesheet" href="style.css">`, "") +
-		strings.ReplaceAll(indexHTML, `<script src="app.js"></script>`, "") +
-		"<script>" + appJS + "</script></body></html>"
+	// 将 CSS 和 JS 内联到 HTML 中，避免注入时机问题。
+	fullHTML := buildFullHTML()
 
 	// 绑定 Go 函数到 JS
 	bindings := map[string]any{
@@ -149,12 +158,12 @@ func runWebviewGUI() error {
 		"getSrcDir":       func() string { return getSrcDir() },
 		"saveSettings":    func(ini string) { saveSettings(ini) },
 		// 整理模式
-		"scanPhotos":     func(src string, recursive bool) string { return scanPhotosWebview(w, src, recursive) },
-		"organizePhotos": func(cfgJSON string) { organizePhotosWebview(w, cfgJSON) },
+		"scanPhotos":       func(src string, recursive bool) string { return scanPhotosWebview(w, src, recursive) },
+		"organizePhotos":   func(cfgJSON string) { organizePhotosWebview(w, cfgJSON) },
 		"deleteDuplicates": func(pathsJSON string) int { return deleteDuplicatesWebview(w, pathsJSON) },
-		"getThumb":       func(path string) string { return getThumbWebview(w, path) },
-		"getLargeThumb":  func(path string) string { return getLargeThumbWebview(w, path) },
-		"openFolder":     func(path string) { openFolder(path) },
+		"getThumb":         func(path string) string { return getThumbWebview(w, path) },
+		"getLargeThumb":    func(path string) string { return getLargeThumbWebview(w, path) },
+		"openFolder":       func(path string) { openFolder(path) },
 	}
 	for name, fn := range bindings {
 		if err := w.Bind(name, fn); err != nil {
@@ -162,14 +171,24 @@ func runWebviewGUI() error {
 		}
 	}
 
-	// 设置版本号并确保 init 在 DOM 加载后调用（顶栏已移除，版本号仅在窗口标题体现）
-	w.Init("window.addEventListener('DOMContentLoaded', function() { window.appInit(); });")
+	// appInit 由 ui/app.js 末尾调用一次（绑定在 SetHtml 前已完成），
+	// 不要再注册 DOMContentLoaded 回调，否则初始化会执行两遍。
 
 	// 加载 HTML
 	w.SetHtml(fullHTML)
 
 	w.Run()
 	return nil
+}
+
+// buildFullHTML 把 CSS/JS 内联进 index.html。
+// 必须在同一份 indexHTML 上依次替换：分别 ReplaceAll 后再相加会把整个
+// 页面拼接两遍，产生大量重复 id，导致第二份界面按钮全部失效。
+func buildFullHTML() string {
+	s := strings.ReplaceAll(indexHTML,
+		`<link rel="stylesheet" href="style.css">`, "<style>"+styleCSS+"</style>")
+	return strings.ReplaceAll(s,
+		`<script src="app.js"></script>`, "<script>"+appJS+"</script>")
 }
 
 // jsStr 将 Go 字符串转为 JS 字符串字面量。
@@ -188,6 +207,7 @@ type webviewState struct {
 	thumbs    *ThumbCache
 	thumbsBig *ThumbCache
 	sortItems []PhotoItem
+	srcRoot   string // 最近一次扫描的根目录，用于校验输出目录不在源内
 }
 
 var wvState = &webviewState{}
@@ -277,9 +297,21 @@ func saveSettings(ini string) {
 	_ = os.WriteFile("settings.ini", []byte(ini+"\n"), 0644)
 }
 
-// setSliderVal 同步滑块取值与数值标签（值来自 ini，为纯数字，直接拼接）。
-func setSliderVal(w webview.WebView, id, valId, val string) {
-	w.Eval(fmt.Sprintf("var s=document.getElementById('%s'); if(s){s.value=%s; document.getElementById('%s').textContent=%s;}", id, val, valId, val))
+// sliderSetupJS 生成滑块初始化脚本。val 必须是纯数字，label 可带单位；
+// 两者分别注入，避免生成 "s.value=50%" 这类语法错误。
+func sliderSetupJS(id, valId, val, label string) (string, bool) {
+	if _, err := strconv.Atoi(val); err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("var s=document.getElementById(%s); if(s){s.value=%s; var l=document.getElementById(%s); if(l) l.textContent=%s; if(window.paintSlider) window.paintSlider(s);}",
+		jsStr(id), val, jsStr(valId), jsStr(label)), true
+}
+
+// setSliderVal 同步滑块取值与数值标签。
+func setSliderVal(w webview.WebView, id, valId, val, label string) {
+	if js, ok := sliderSetupJS(id, valId, val, label); ok {
+		w.Eval(js)
+	}
 }
 
 // applySettings 把 settings.ini 的全部键恢复到界面（键与前端一一对应）。
@@ -291,17 +323,17 @@ func applySettings(w webview.WebView, data string) {
 		}
 		switch key {
 		case "ratio_pct":
-			setSliderVal(w, "ratioSlider", "ratioVal", val+"%")
+			setSliderVal(w, "ratioSlider", "ratioVal", val, val+"%")
 		case "quality":
-			setSliderVal(w, "qualitySlider", "qualityVal", val)
+			setSliderVal(w, "qualitySlider", "qualityVal", val, val)
 		case "max":
 			if val == "0" {
-				w.Eval("var s=document.getElementById('maxSlider'); if(s){s.value=0; document.getElementById('maxVal').textContent='不限制';}")
+				w.Eval("var s=document.getElementById('maxSlider'); if(s){s.value=0; var l=document.getElementById('maxVal'); if(l) l.textContent='不限制'; if(window.paintSlider) window.paintSlider(s);}")
 			} else {
-				setSliderVal(w, "maxSlider", "maxVal", val+" px")
+				setSliderVal(w, "maxSlider", "maxVal", val, val+" px")
 			}
 		case "video_crf":
-			setSliderVal(w, "crfSlider", "crfVal", val)
+			setSliderVal(w, "crfSlider", "crfVal", val, val)
 		case "recursive":
 			w.Eval(fmt.Sprintf("document.getElementById('chkRecursive').checked = %s == '1';", val))
 		case "overwrite":
@@ -337,7 +369,11 @@ func applySettings(w webview.WebView, data string) {
 		case "sources":
 			if val != "" {
 				var valid []string
-				for _, p := range strings.Split(val, "\n") {
+				// 新格式用制表符分隔（Windows 路径不能含制表符）；
+				// 同时兼容旧版按换行保存的 settings.ini。
+				for _, p := range strings.FieldsFunc(val, func(r rune) bool {
+					return r == '\t' || r == '\n' || r == '\r'
+				}) {
 					p = strings.TrimSpace(p)
 					if p != "" {
 						if _, err := os.Stat(p); err == nil {
@@ -354,8 +390,11 @@ func applySettings(w webview.WebView, data string) {
 				w.Eval(fmt.Sprintf("document.getElementById('dstPath').value = '%s';", jsEscape(val)))
 			}
 		case "ffmpeg", "ffprobe", "dcraw", "magick":
-			// 来自 settings.ini 的是用户手动指定路径，标记为非自动（需持久化）。
-			w.Eval(fmt.Sprintf("var el=document.getElementById('tool_%s'); if(el){ el.value='%s'; el.dataset.auto='0'; }", key, jsEscape(val)))
+			// 只有手动指定的路径才覆盖自动探测结果；空值不能清空已检测到的工具，
+			// 否则视频/音频参数会被错误置灰。
+			if val != "" {
+				w.Eval(fmt.Sprintf("var el=document.getElementById('tool_%s'); if(el){ el.value='%s'; el.dataset.auto='0'; }", key, jsEscape(val)))
+			}
 		case "exts_image", "exts_raw", "exts_video", "exts_audio":
 			kind := strings.TrimPrefix(key, "exts_")
 			// 兼容 buildSettingsIni 的 "v2:" 版本前缀。
@@ -498,6 +537,29 @@ func getSrcDir() string {
 	return ""
 }
 
+// configWire 是前端配置 JSON 的传输结构。Config.CustomExtKind 的键名与前端
+// 不同且值类型不同（前端传 "image" 等字符串，Go 侧是 mediaKind 整数），
+// 因此在此处显式转换，避免自定义扩展名静默失效。
+type configWire struct {
+	Config
+	CustomKind map[string]string `json:"customKind"`
+}
+
+// toConfig 把传输结构转换为内部配置：前端用字符串表示媒体类型，
+// 内部用 mediaKind 整数，必须显式映射。
+func (w configWire) toConfig() Config {
+	cfg := w.Config
+	if len(w.CustomKind) > 0 {
+		cfg.CustomExtKind = make(map[string]mediaKind, len(w.CustomKind))
+		for ext, kindName := range w.CustomKind {
+			if k := mediaKindFromKey(kindName); k != kindUnknown {
+				cfg.CustomExtKind[strings.ToLower(ext)] = k
+			}
+		}
+	}
+	return cfg
+}
+
 func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 	if wvState.running {
 		if wvState.cancel != nil {
@@ -506,11 +568,12 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 		return
 	}
 
-	var cfg Config
-	if err := json.Unmarshal([]byte(cfgJSON), &cfg); err != nil {
+	var wire configWire
+	if err := json.Unmarshal([]byte(cfgJSON), &wire); err != nil {
 		w.Eval(fmt.Sprintf("appendLog('配置解析失败: %s', 'error'); alert('配置解析失败: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
 	}
+	cfg := wire.toConfig()
 	if err := cfg.validate(); err != nil {
 		w.Eval(fmt.Sprintf("appendLog('参数错误: %s', 'error'); alert('参数错误: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
@@ -575,7 +638,7 @@ type photoItemJSON struct {
 	Date        string `json:"date"`       // 归档日期（空串表示无）
 	DateSource  string `json:"dateSource"` // EXIF / 创建时间 / 修改时间 / 文件名 / 无
 	IsDuplicate bool   `json:"isDuplicate"`
-	DupGroup    int    `json:"dupGroup"` // 重复组号（0 表示非重复）
+	DupGroup    int    `json:"dupGroup"` // 重复组号（0 表示不属于重复组；保留项也有组号）
 }
 
 func (p PhotoItem) toJSON() photoItemJSON {
@@ -611,6 +674,11 @@ func scanPhotosWebview(w webview.WebView, src string, recursive bool) string {
 	}
 	ComputeHashes(items, nil)
 	wvState.sortItems = items
+	if abs, err := filepath.Abs(src); err == nil {
+		wvState.srcRoot = filepath.Clean(abs)
+	} else {
+		wvState.srcRoot = filepath.Clean(src)
+	}
 
 	out := make([]photoItemJSON, 0, len(items))
 	for _, it := range items {
@@ -629,6 +697,13 @@ type organizeCfg struct {
 	Paths   []string `json:"paths"`
 }
 
+// finishOrganizeUI 复位整理按钮，并通知前端移除已移动项。
+// 复制模式下源文件仍在，保留列表项；移动模式下移除。
+func finishOrganizeUI(w webview.WebView, movedPaths []string, copyMode bool) {
+	b, _ := json.Marshal(movedPaths)
+	w.Eval(fmt.Sprintf("window.onOrganizeDone && window.onOrganizeDone(%s,%t)", string(b), copyMode))
+}
+
 // organizePhotosWebview 执行整理：移动/复制到 年/月 目录，重复/无日期分流。
 func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	if wvState.running {
@@ -638,45 +713,49 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	var cfg organizeCfg
 	if err := json.Unmarshal([]byte(cfgJSON), &cfg); err != nil {
 		w.Eval("appendLog('整理参数解析失败: " + jsEscape(err.Error()) + "', 'error')")
+		finishOrganizeUI(w, nil, false)
 		return
 	}
 	if cfg.Dest == "" {
 		w.Eval("appendLog('未指定输出目录', 'error')")
+		finishOrganizeUI(w, nil, false)
+		return
+	}
+	// 目标不能位于源文件夹内部。使用扫描时记录的实际根目录，
+	// 而不是第一张照片的父目录（递归扫描时后者可能只是某个子目录）。
+	absDest, err := filepath.Abs(cfg.Dest)
+	if err == nil && wvState.srcRoot != "" && pathsNested(wvState.srcRoot, absDest) {
+		w.Eval("appendLog('输出目录不能在源文件夹内部', 'error')")
+		finishOrganizeUI(w, nil, false)
 		return
 	}
 	if _, err := os.Stat(cfg.Dest); err != nil {
 		if err := os.MkdirAll(cfg.Dest, 0755); err != nil {
 			w.Eval("appendLog('创建输出目录失败: " + jsEscape(err.Error()) + "', 'error')")
-			return
-		}
-	}
-	// 目标不能位于源文件夹内部
-	srcOf := ""
-	if len(wvState.sortItems) > 0 {
-		srcOf = filepath.Dir(wvState.sortItems[0].Path)
-	}
-	if srcOf != "" {
-		if rel, err := filepath.Rel(srcOf, cfg.Dest); err == nil &&
-			rel != "." && rel != ".." &&
-			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			w.Eval("appendLog('输出目录不能在源文件夹内部', 'error')")
+			finishOrganizeUI(w, nil, false)
 			return
 		}
 	}
 
-	// 按路径匹配回 PhotoItem（保留哈希/重复标记）
+	// 按路径匹配回 PhotoItem（保留哈希/重复标记），并过滤重复提交的路径。
 	byPath := map[string]PhotoItem{}
 	for _, it := range wvState.sortItems {
 		byPath[it.Path] = it
 	}
 	var items []PhotoItem
+	seenPath := map[string]bool{}
 	for _, p := range cfg.Paths {
+		if seenPath[p] {
+			continue
+		}
+		seenPath[p] = true
 		if it, ok := byPath[p]; ok {
 			items = append(items, it)
 		}
 	}
 	if len(items) == 0 {
 		w.Eval("appendLog('没有可整理的照片', 'warn')")
+		finishOrganizeUI(w, nil, false)
 		return
 	}
 
@@ -686,7 +765,8 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	w.Eval("setProgress(0, '正在整理…');")
 
 	go func() {
-		results := ExecuteMoves(plan, cfg.Copy, func(done, total int) {
+		defer func() { wvState.running = false }()
+		results, failures := ExecuteMovesWithFailures(plan, cfg.Copy, func(done, total int) {
 			w.Eval(fmt.Sprintf("setProgress(%d, '整理中 %d/%d')", done*100/max(1, total), done, total))
 		})
 		dupGroups := GroupDuplicates(wvState.sortItems)
@@ -708,22 +788,47 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 		}
 		w.Eval(fmt.Sprintf("appendLog('整理完成: %d 张（重复 %d，无日期 %d）', 'success')",
 			len(results), dupMoved, noDateMoved))
-		w.Eval(fmt.Sprintf("setProgress(100, '完成: %d 张已整理')", len(results)))
+		if len(failures) > 0 {
+			detail := make([]string, 0, min(len(failures), 5))
+			for _, f := range failures[:min(len(failures), 5)] {
+				detail = append(detail, filepath.Base(f.Item.Path))
+			}
+			w.Eval(fmt.Sprintf("appendLog(%s, 'error')", jsStr(
+				fmt.Sprintf("%d 张整理失败（未计入报告）：%s%s", len(failures), strings.Join(detail, "、"), map[bool]string{true: "…", false: ""}[len(failures) > 5]))))
+		}
+		w.Eval(fmt.Sprintf("setProgress(100, '完成: %d 张已整理%s')", len(results),
+			map[bool]string{true: fmt.Sprintf("，%d 张失败", len(failures)), false: ""}[len(failures) > 0]))
+		moved := make([]string, 0, len(results))
+		for _, r := range results {
+			moved = append(moved, r.Item.Path)
+		}
 		wvState.running = false
-		w.Eval("document.getElementById('btnOrganizeText').textContent = '开始整理'; document.getElementById('btnOrganize').dataset.running = 'false';")
-		// 通知前端刷新网格（已整理的从列表移除）
-		w.Eval("window.onOrganizeDone && window.onOrganizeDone();")
+		finishOrganizeUI(w, moved, cfg.Copy)
 	}()
 }
 
 // deleteDuplicatesWebview 删除重复照片（每组保留第一张）。
 func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) int {
+	if wvState.running {
+		w.Eval("appendLog('整理进行中，暂不能删除重复项', 'warn')")
+		return 0
+	}
 	var paths []string
 	if err := json.Unmarshal([]byte(pathsJSON), &paths); err != nil {
 		return 0
 	}
+	// 只允许删除当前扫描结果中确实标记为重复的项。
+	dupSet := map[string]bool{}
+	for _, it := range wvState.sortItems {
+		if it.IsDuplicate {
+			dupSet[it.Path] = true
+		}
+	}
 	deleted := 0
 	for _, p := range paths {
+		if !dupSet[p] {
+			continue
+		}
 		if err := os.Remove(p); err == nil {
 			deleted++
 		}

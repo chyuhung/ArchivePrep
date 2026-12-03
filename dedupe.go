@@ -33,9 +33,13 @@ func ComputeHashes(items []PhotoItem, progress func(done, total int)) int {
 	for _, idxs := range groups {
 		if len(idxs) > 1 {
 			groupID++
+			// 保留项也要带组号：前端按 DupGroup 分组删除时才能知道
+			// “每组第一张”是哪张，避免残留一张重复文件。
+			for _, idx := range idxs {
+				items[idx].DupGroup = groupID
+			}
 			for _, idx := range idxs[1:] {
 				items[idx].IsDuplicate = true
-				items[idx].DupGroup = groupID
 			}
 		}
 	}

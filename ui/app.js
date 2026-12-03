@@ -390,25 +390,33 @@ document.getElementById('btnOrganize').addEventListener('click', () => {
     copy: document.getElementById('sorterCopy').checked,
     paths: paths
   };
-  document.getElementById('btnOrganizeText').textContent = '整理中…';
   appendLog('开始整理 ' + paths.length + ' 张到 ' + dest, 'info');
   setProgress(0, '整理中…');
+  // 按钮状态由 Go 在参数校验通过后设置，避免校验失败时按钮永久停在“整理中…”。
   window.organizePhotos(JSON.stringify(cfg));
 });
 
-// 整理完成回调：Go 侧已移动文件并更新列表，前端清空选择并重绘。
-window.onOrganizeDone = function() {
-  photoSelection = {};
-  photoPage = 0;
+// 整理完成/失败回调：Go 侧返回本次成功移动的路径；复制模式下源文件仍在，保留列表。
+window.onOrganizeDone = function(movedPaths, copyMode) {
+  if (Array.isArray(movedPaths) && movedPaths.length > 0 && !copyMode) {
+    const gone = new Set(movedPaths);
+    photoItems = photoItems.filter(it => !gone.has(it.path));
+    gone.forEach(p => { delete photoSelection[p]; });
+  }
+  const pages = Math.max(1, Math.ceil(photoItems.length / PAGE_SIZE));
+  if (photoPage >= pages) photoPage = pages - 1;
   renderPhotoGrid();
   document.getElementById('btnOrganizeText').textContent = '开始整理';
+  document.getElementById('btnOrganize').dataset.running = 'false';
 };
 
 document.getElementById('btnDeleteDup').addEventListener('click', function() {
-  // 分组：每组保留第一张（扫描顺序），其余删除
+  // 分组：按 dupGroup 聚合整组（含保留项），每组保留第一张（扫描顺序）。
+  // Go 侧已为保留项也写入 dupGroup，只按 isDuplicate 分组会漏掉保留项，
+  // 导致每组残留一张重复文件。
   const groups = {};
   photoItems.forEach(it => {
-    if (it.isDuplicate) (groups[it.dupGroup] = groups[it.dupGroup] || []).push(it);
+    if (it.dupGroup > 0) (groups[it.dupGroup] = groups[it.dupGroup] || []).push(it);
   });
   const toDelete = [];
   Object.values(groups).forEach(g => g.slice(1).forEach(it => toDelete.push(it.path)));
@@ -454,7 +462,15 @@ function appendLog(text, level) {
   const ts = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0') + ':' + String(now.getSeconds()).padStart(2,'0');
   const line = document.createElement('div');
   line.className = 'log-line ' + level;
-  line.innerHTML = '<span class="log-time">[' + ts + ']</span>' + text.replace(/\n/g, '<br>');
+  const time = document.createElement('span');
+  time.className = 'log-time';
+  time.textContent = '[' + ts + ']';
+  line.appendChild(time);
+  // 用文本节点渲染日志内容，避免路径中的 < > & 等字符被当作 HTML 解析。
+  String(text).split('\n').forEach((part, i) => {
+    if (i > 0) line.appendChild(document.createElement('br'));
+    line.appendChild(document.createTextNode(part));
+  });
   el.appendChild(line);
   el.scrollTop = el.scrollHeight;
 }
@@ -465,6 +481,14 @@ function setProgress(pct, text) {
 }
 
 // ===== 收集配置 =====
+// 把 yyyy-MM-dd 日期输入转换为 Go time.Time 可反序列化的 RFC3339 字符串。
+function isoOrNull(value, offsetMs) {
+  if (!value) return null;
+  const d = new Date(value + 'T00:00:00');
+  if (isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + (offsetMs || 0)).toISOString();
+}
+
 function collectConfig() {
   const enabledExts = {};
   const customKind = {};
@@ -518,8 +542,10 @@ function collectConfig() {
     customKind: customKind,
     minSize: parseFloat(document.getElementById('minSize').value) * 1024 * 1024 || 0,
     maxSize: parseFloat(document.getElementById('maxSize').value) * 1024 * 1024 || 0,
-    modifiedAfter: document.getElementById('dateFrom').value ? new Date(document.getElementById('dateFrom').value).getTime() : 0,
-    modifiedBefore: document.getElementById('dateTo').value ? new Date(document.getElementById('dateTo').value).getTime() + 86400000 : 0,
+    // Go 侧字段是 time.Time：必须传 RFC3339 字符串或 null，传数字会直接反序列化失败。
+    // 日期输入按本地时间解析；截止时间加一天以包含所选日期的整天。
+    modifiedAfter: isoOrNull(document.getElementById('dateFrom').value, 0),
+    modifiedBefore: isoOrNull(document.getElementById('dateTo').value, 86400000),
     namePattern: document.getElementById('namePattern').value.trim(),
     excludePresets: excludePresets,
     excludePatterns: excludePatterns,
@@ -583,7 +609,8 @@ window.buildSettingsIni = function() {
   const srcEl = document.getElementById('srcPath');
   const paths = [];
   try { paths.push(...JSON.parse(srcEl.dataset.paths || '[]')); } catch (e) {}
-  kv('sources', paths.join('\n'));
+  // 用制表符分隔：ini 按行解析，换行会导致后续路径全部丢失。
+  kv('sources', paths.join('\t'));
   kv('dst', document.getElementById('dstPath').value);
 
   // 整理模式设置
@@ -597,4 +624,8 @@ window.buildSettingsIni = function() {
 };
 
 // ===== 初始化 =====
-window.appInit();
+// 只初始化一次：即使将来注入时机变化导致 appInit 被再次触发也不会重复设置。
+if (!window.__archivePrepInitialized) {
+  window.__archivePrepInitialized = true;
+  window.appInit();
+}

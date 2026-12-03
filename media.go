@@ -48,6 +48,22 @@ func (k mediaKind) key() string {
 	return "unknown"
 }
 
+// mediaKindFromKey 是 key 的逆操作：把界面传来的类型名映射为媒体类型。
+// 无法识别时返回 kindUnknown。
+func mediaKindFromKey(s string) mediaKind {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case kindImage.key():
+		return kindImage
+	case kindRaw.key():
+		return kindRaw
+	case kindVideo.key():
+		return kindVideo
+	case kindAudio.key():
+		return kindAudio
+	}
+	return kindUnknown
+}
+
 // 常规位图（可解码；输出编码见 imageFormats）。
 var imageExts = map[string]bool{
 	".jpg":  true,

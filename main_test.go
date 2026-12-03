@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -535,5 +537,119 @@ func TestValidateImageFormat(t *testing.T) {
 	conv.ImageFormat = "jpg"
 	if err := conv.validate(); err != nil {
 		t.Fatalf("custom image ext with output format should pass: %v", err)
+	}
+}
+
+// 前端生成的配置 JSON：日期为 null/RFC3339，自定义类型用字符串表示。
+func TestConfigWireJSON(t *testing.T) {
+	dir := t.TempDir()
+	js := `{"srcPaths":["` + filepath.ToSlash(dir) + `"],"dstPath":"out","ratio":1,"quality":80,"workers":1,
+		"enableImage":true,"enabledExts":{".heic":true},"customKind":{".heic":"image"},
+		"modifiedAfter":null,"modifiedBefore":"2026-12-03T16:00:00.000Z","imageFormat":"jpg"}`
+	var wire configWire
+	if err := json.Unmarshal([]byte(js), &wire); err != nil {
+		t.Fatalf("配置 JSON 解析失败: %v", err)
+	}
+	cfg := wire.toConfig()
+	if !cfg.ModifiedAfter.IsZero() {
+		t.Fatal("null 日期应解析为零值")
+	}
+	if cfg.ModifiedBefore.IsZero() {
+		t.Fatal("RFC3339 日期应正确解析")
+	}
+	if got := cfg.CustomExtKind[".heic"]; got != kindImage {
+		t.Fatalf("customKind 映射 = %v，期望 image", got)
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("转换后的配置应可用: %v", err)
+	}
+}
+
+// 勾选 .jpg 时，同组的 .jpeg 也必须被处理。
+func TestValidateExpandsAliasExts(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{SrcPaths: []string{dir}, DstPath: filepath.Join(dir, "..", "out"),
+		Ratio: 1, Quality: 80, Workers: 1, EnableImage: true,
+		EnabledExts: map[string]bool{".jpg": true}}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.extAllowed(".jpg") || !cfg.extAllowed(".jpeg") {
+		t.Fatalf("别名未展开: EnabledExts=%v", cfg.EnabledExts)
+	}
+	// 显式关闭的别名不应被展开覆盖。
+	cfg2 := Config{SrcPaths: []string{dir}, DstPath: filepath.Join(dir, "..", "out2"),
+		Ratio: 1, Quality: 80, Workers: 1, EnableImage: true,
+		EnabledExts: map[string]bool{".jpg": true, ".jpeg": false}}
+	if err := cfg2.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.extAllowed(".jpeg") {
+		t.Fatal("显式关闭的 .jpeg 不应被展开为允许")
+	}
+}
+
+// 不同目录下的同名文件必须规划出不同目标，避免执行时相互覆盖。
+func TestPlanMovesNoTargetCollision(t *testing.T) {
+	date := time.Date(2024, 3, 15, 0, 0, 0, 0, time.Local)
+	items := []PhotoItem{
+		{Path: filepath.Join("a", "IMG.jpg"), ResolvedDate: date, DateSource: "EXIF"},
+		{Path: filepath.Join("b", "IMG.jpg"), ResolvedDate: date, DateSource: "EXIF"},
+	}
+	plan := PlanMoves(items, "dest", "2026-01", false, false)
+	if len(plan) != 2 || plan[0].Target == plan[1].Target {
+		t.Fatalf("目标冲突: %+v", plan)
+	}
+}
+
+// 重复组号和“保留项”标记：每组第一张要带组号但不是重复项。
+func TestDedupeMarksWholeGroup(t *testing.T) {
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "a.jpg")
+	p2 := filepath.Join(dir, "b.jpg")
+	writeTestImage(t, p1)
+	writeTestImage(t, p2)
+	items := []PhotoItem{{Path: p1}, {Path: p2}}
+	if groups := ComputeHashes(items, nil); groups != 1 {
+		t.Fatalf("重复组数 = %d，期望 1", groups)
+	}
+	if items[0].DupGroup != 1 || items[1].DupGroup != 1 {
+		t.Fatalf("组号 = %d/%d，期望 1/1", items[0].DupGroup, items[1].DupGroup)
+	}
+	if items[0].IsDuplicate || !items[1].IsDuplicate {
+		t.Fatal("应保留第一张，标记第二张为重复")
+	}
+}
+
+// 内联后的页面只能包含一份 DOM。
+func TestBuildFullHTMLNoDuplicateIDs(t *testing.T) {
+	html := buildFullHTML()
+	for _, id := range []string{`id="srcPath"`, `id="dstPath"`, `id="btnStart"`} {
+		if n := strings.Count(html, id); n != 1 {
+			t.Errorf("%s 出现 %d 次，期望 1", id, n)
+		}
+	}
+	if strings.Contains(html, `<script src="app.js"></script>`) || strings.Contains(html, `<link rel="stylesheet"`) {
+		t.Fatal("外部 CSS/JS 引用未被内联")
+	}
+	if !strings.Contains(html, "function collectConfig()") {
+		t.Fatal("内联 JS 缺失")
+	}
+}
+
+// 滑块初始化脚本中，数值和带单位的标签必须分别作为 JS 字符串注入。
+func TestSliderSetupJS(t *testing.T) {
+	js, ok := sliderSetupJS("ratioSlider", "ratioVal", "50", "50%")
+	if !ok {
+		t.Fatal("纯数字值应被接受")
+	}
+	if strings.Contains(js, "s.value=50%") || !strings.Contains(js, "s.value=50;") {
+		t.Fatalf("生成了非法 JS: %s", js)
+	}
+	if !strings.Contains(js, `"50%"`) {
+		t.Fatalf("标签未单独注入: %s", js)
+	}
+	if _, ok := sliderSetupJS("x", "y", "50%", "50%"); ok {
+		t.Fatal("非数字值应被拒绝")
 	}
 }

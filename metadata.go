@@ -107,7 +107,11 @@ func sourceEXIF(src string, kind mediaKind) []byte {
 			return e
 		}
 	}
-	// 回退：需要全文件扫描内嵌 JPEG（TIFF IFD 提取失败时）。
+	// 回退：只有 RAW 需要全文件扫描内嵌 JPEG；普通图片没有 EXIF 时
+	// 直接返回，避免为大图做无意义的整文件读取。
+	if kind != kindRaw {
+		return nil
+	}
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return nil

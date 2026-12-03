@@ -248,6 +248,31 @@ type jobResult struct {
 	note    string  // 结果补充说明（如“RAW 全解码（dcraw）”）
 }
 
+// expandEnabledExts 把界面提交的主扩展名展开为同组全部别名。
+// 例如勾选 .jpg 时 .jpeg 也要处理；显式提交的别名状态优先保留。
+func (c *Config) expandEnabledExts() {
+	if c.EnabledExts == nil {
+		return
+	}
+	expanded := make(map[string]bool, len(c.EnabledExts))
+	for ext, on := range c.EnabledExts {
+		expanded[strings.ToLower(strings.TrimSpace(ext))] = on
+	}
+	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
+		for _, o := range extOptions(k) {
+			if !expanded[o.Primary] {
+				continue
+			}
+			for _, alias := range o.Exts {
+				if _, exists := expanded[alias]; !exists {
+					expanded[alias] = true
+				}
+			}
+		}
+	}
+	c.EnabledExts = expanded
+}
+
 // validate 校验配置并预编译排除规则。注意：必须使用指针接收者，
 // 否则编译结果（compiledExcludes）写不回调用方，规则将静默失效。
 func (c *Config) validate() error {
@@ -257,6 +282,9 @@ func (c *Config) validate() error {
 	if c.DstPath == "" && !c.OutputToSource {
 		return errors.New("未指定输出目录")
 	}
+	// 界面上的“jpg/jpeg”等选项只提交主扩展名（.jpg），但 .jpeg 等别名
+	// 也应一并处理。这里按 extOptions 展开别名；显式提交的条目优先保留。
+	c.expandEnabledExts()
 	absDst, _ := filepath.Abs(c.DstPath)
 	for _, sp := range c.SrcPaths {
 		if strings.TrimSpace(sp) == "" {

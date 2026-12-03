@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"image"
 	_ "image/gif"
@@ -44,29 +43,37 @@ func ScanFolder(root string, recursive bool) ([]PhotoItem, error) {
 		return nil
 	}
 	if recursive {
-		err := filepath.Walk(root, walkFn)
-		return items, err
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+		if err := filepath.Walk(root, walkFn); err != nil {
+			return items, err
 		}
-		if !photoExts[strings.ToLower(filepath.Ext(e.Name()))] {
-			continue
-		}
-		path := filepath.Join(root, e.Name())
-		info, err := e.Info()
+	} else {
+		entries, err := os.ReadDir(root)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		items = append(items, buildItem(path, info))
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if !photoExts[strings.ToLower(filepath.Ext(e.Name()))] {
+				continue
+			}
+			path := filepath.Join(root, e.Name())
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			items = append(items, buildItem(path, info))
+		}
 	}
 
-	// 按解析出的日期排序（无日期的排最后）
+	// 两种扫描模式都按日期排序（无日期的排最后），避免递归时按路径乱序。
+	sortPhotoItems(items)
+	return items, nil
+}
+
+// sortPhotoItems 按解析出的日期排序（无日期的排最后），路径作为次级键。
+func sortPhotoItems(items []PhotoItem) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i].ResolvedDate, items[j].ResolvedDate
 		if a.IsZero() && b.IsZero() {
@@ -83,7 +90,6 @@ func ScanFolder(root string, recursive bool) ([]PhotoItem, error) {
 		}
 		return items[i].Path < items[j].Path
 	})
-	return items, nil
 }
 
 // buildItem 收集单张照片的全部日期候选并应用解析策略。
@@ -126,47 +132,54 @@ func creationTime(path string) time.Time {
 }
 
 // exifDateTime 解析 JPEG 的 EXIF 拍摄时间（DateTimeOriginal 优先，DateTime 兜底）。
-// 仅处理 JPEG：HEIC/RAW 等复杂格式直接回退文件修改时间（与 Python 版行为一致）。
+// 仅处理 JPEG：HEIC/RAW 等复杂格式直接回退文件修改时间。
 func exifDateTime(path string) (time.Time, bool) {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".jpg" && ext != ".jpeg" {
 		return time.Time{}, false
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) < 12 {
+	// EXIF APP1 一般位于文件头几十 KB 内；只读头部，避免每张照片整文件读取。
+	head, err := readFileHead(path, exifReadLimit)
+	if err != nil {
 		return time.Time{}, false
 	}
-	if data[0] != 0xFF || data[1] != 0xD8 || // SOI
-		data[2] != 0xFF || data[3] != 0xE1 { // APP1
+	// 用统一的 JPEG 段扫描：APP1 不一定紧跟 SOI（前面常有 APP0/JFIF）。
+	seg := jpegExifSegment(head)
+	if len(seg) < 10 {
 		return time.Time{}, false
 	}
-	if !bytes.Equal(data[6:12], []byte("Exif\x00\x00")) { // APP1 负载
+	tiff := seg[10:] // 跳过 FFE1 + 长度(2) + "Exif\0\0"(6)
+	bo, ok := tiffByteOrder(tiff)
+	if !ok || bo.Uint16(tiff[2:4]) != 0x002A {
 		return time.Time{}, false
 	}
-	tiff := 12 // FFD8(2) + FFE1(2) + 长度(2) + "Exif\0\0"(6)
-	var bo binary.ByteOrder = binary.LittleEndian
-	switch {
-	case data[tiff] == 'I' && data[tiff+1] == 'I':
-		bo = binary.LittleEndian
-	case data[tiff] == 'M' && data[tiff+1] == 'M':
-		bo = binary.BigEndian
-	default:
+	ifd0 := bo.Uint32(tiff[4:8])
+	if ifd0 == 0 || int(ifd0)+2 > len(tiff) {
 		return time.Time{}, false
 	}
-	ifd0 := bo.Uint32(data[tiff+4 : tiff+8])
-	if ifd0 == 0 || tiff+int(ifd0)+2 > len(data) {
-		return time.Time{}, false
-	}
-	exifIFD, ok := ifdLong(data, tiff, bo, ifd0, 0x8769) // Exif 子 IFD 指针
-	if !ok {
-		return time.Time{}, false
-	}
-	for _, tag := range []uint16{0x9003, 0x0132} { // DateTimeOriginal / DateTime
-		if s, ok := ifdString(data, tiff, bo, exifIFD, tag); ok {
-			if dt, ok := parseExifDate(s); ok {
-				return dt, true
-			}
+
+	check := func(off uint32, tag uint16) (time.Time, bool) {
+		s, ok := ifdString(tiff, 0, bo, off, tag)
+		if !ok {
+			return time.Time{}, false
 		}
+		return parseExifDate(s)
+	}
+	// DateTimeOriginal 通常在 ExifIFD；DateTime 通常在 IFD0。
+	// 两处都查一遍，兼容不同厂商的写入习惯。
+	if exifIFD, ok := ifdLong(tiff, 0, bo, ifd0, 0x8769); ok {
+		if dt, ok := check(exifIFD, 0x9003); ok {
+			return dt, true
+		}
+		if dt, ok := check(exifIFD, 0x0132); ok {
+			return dt, true
+		}
+	}
+	if dt, ok := check(ifd0, 0x0132); ok {
+		return dt, true
+	}
+	if dt, ok := check(ifd0, 0x9003); ok {
+		return dt, true
 	}
 	return time.Time{}, false
 }
@@ -224,8 +237,10 @@ func ifdString(data []byte, tiff int, bo binary.ByteOrder, ifd uint32, tag uint1
 }
 
 func parseExifDate(s string) (time.Time, bool) {
+	// EXIF 时间没有时区，按本地墙上时间解释；用 time.Parse 会当作 UTC，
+	// 后续 .Local() 会把 10:00 错变成 18:00（UTC+8）。
 	for _, layout := range []string{"2006:01:02 15:04:05", "2006-01-02 15:04:05", "2006:01:02 15:04"} {
-		if dt, err := time.Parse(layout, s); err == nil {
+		if dt, err := time.ParseInLocation(layout, s, time.Local); err == nil {
 			return dt, true
 		}
 	}

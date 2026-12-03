@@ -9,6 +9,12 @@ import (
 	"image/jpeg"
 	"math"
 	"sync"
+
+	// 缩略图解码除 JPEG/PNG/GIF 外，也支持 BMP/TIFF/WebP。
+	// HEIC/AVIF 无纯 Go 解码器，仍会显示“无法预览”。
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
 )
 
 const maxCacheEntries = 300 // 缩略图 LRU 缓存上限（base64 字符串）
@@ -91,6 +97,7 @@ func scaleThumb(img image.Image, maxSize int) *image.RGBA {
 		nw := max(1, int(math.Round(float64(w)*scale)))
 		nh := max(1, int(math.Round(float64(h)*scale)))
 		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+		draw.Draw(dst, dst.Bounds(), image.NewUniform(color.RGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
 		for y := 0; y < nh; y++ {
 			for x := 0; x < nw; x++ {
 				srcX := b.Min.X + int(float64(x)/scale)

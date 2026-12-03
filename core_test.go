@@ -22,9 +22,33 @@ func writeExifJPEG(t *testing.T, path, date string) {
 	payload := append([]byte("Exif\x00\x00"), exif...)
 	buf := make([]byte, 0, 512)
 	buf = append(buf, 0xFF, 0xD8) // SOI
-	buf = append(buf, 0xFF, 0xE1, byte(len(payload)>>8), byte(len(payload)))
+	// JPEG 段长度包含长度字段自身的 2 字节。
+	segLen := len(payload) + 2
+	buf = append(buf, 0xFF, 0xE1, byte(segLen>>8), byte(segLen))
 	buf = append(buf, payload...)
 	buf = append(buf, 0xFF, 0xD9) // EOI
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeExifJPEGWithAPP0 写入 APP0(JFIF) 在前的 JPEG，验证 EXIF 段扫描不依赖固定位置。
+func writeExifJPEGWithAPP0(t *testing.T, path, date string) {
+	t.Helper()
+	payload := append([]byte("Exif\x00\x00"), makeExifTIFFWithDate(date)...)
+	segLen := len(payload) + 2 // JPEG 段长度包含长度字段自身
+	app0 := []byte{0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00}
+	buf := []byte{0xFF, 0xD8}
+	buf = append(buf, app0...)
+	buf = append(buf, 0xFF, 0xE1, byte(segLen>>8), byte(segLen))
+	buf = append(buf, payload...)
+	buf = append(buf, 0xFF, 0xD9)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, buf, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +212,7 @@ func TestScanDedupeOrganizeReport(t *testing.T) {
 func TestResolveDateNoValid(t *testing.T) {
 	// 全部候选无效（1970 EXIF + 零值创建/修改 + 无文件名日期）→ 待修复
 	p := PhotoItem{
-		Path:    "x.jpg",
+		Path:     "x.jpg",
 		ExifDate: mustParse("1970:01:01 00:00:00"),
 	}
 	p.resolveDate()
@@ -237,5 +261,37 @@ func TestFilenameDateFormats(t *testing.T) {
 		if got == nil || got.Format("2006-01-02") != c.want {
 			t.Errorf("%s: 得到 %v，期望 %s", c.name, got, c.want)
 		}
+	}
+}
+
+// EXIF APP1 前有 APP0/JFIF 时仍应读到拍摄时间。
+func TestExifDateTimeWithAPP0Prefix(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "photo.jpg")
+	writeExifJPEGWithAPP0(t, p, "2024:05:06 07:08:09")
+	dt, ok := exifDateTime(p)
+	if !ok {
+		t.Fatal("应解析出 EXIF 时间")
+	}
+	if got := dt.Format("2006-01-02 15:04:05"); got != "2024-05-06 07:08:09" {
+		t.Fatalf("EXIF 时间 = %s", got)
+	}
+}
+
+// 递归扫描也必须按归档日期排序，而不是按文件路径顺序。
+func TestScanFolderRecursiveSortedByDate(t *testing.T) {
+	base := t.TempDir()
+	// 路径顺序 a/zz.jpg < b/aa.jpg，但日期顺序相反。
+	writeExifJPEG(t, filepath.Join(base, "a", "zz.jpg"), "2025:01:01 00:00:00")
+	writeExifJPEG(t, filepath.Join(base, "b", "aa.jpg"), "2023:01:01 00:00:00")
+	items, err := ScanFolder(base, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("扫描到 %d 张，期望 2", len(items))
+	}
+	if items[0].ResolvedDate.Year() != 2023 || items[1].ResolvedDate.Year() != 2025 {
+		t.Fatalf("排序错误: %v / %v", items[0].ResolvedDate, items[1].ResolvedDate)
 	}
 }

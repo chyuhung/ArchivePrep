@@ -49,7 +49,23 @@ func BuildTarget(item PhotoItem, dest, dateFmt string, byType bool) string {
 
 // UniqueTarget 目标已存在时自动加序号，避免覆盖：photo.jpg -> photo (1).jpg。
 func UniqueTarget(target string) string {
-	if _, err := os.Stat(target); err != nil {
+	return uniqueTarget(target, nil)
+}
+
+// uniqueTarget 与 UniqueTarget 相同，但还会检查 reserved 中“本批次已规划但尚未落盘”
+// 的目标。否则不同源目录下的同名文件会规划出同一个目标，执行时相互覆盖。
+func uniqueTarget(target string, reserved map[string]bool) string {
+	exists := func(p string) bool {
+		if reserved != nil && reserved[strings.ToLower(p)] {
+			return true
+		}
+		_, err := os.Stat(p)
+		return err == nil
+	}
+	if !exists(target) {
+		if reserved != nil {
+			reserved[strings.ToLower(target)] = true
+		}
 		return target
 	}
 	dir := filepath.Dir(target)
@@ -57,7 +73,10 @@ func UniqueTarget(target string) string {
 	ext := filepath.Ext(target)
 	for i := 1; i < 1000; i++ {
 		cand := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
-		if _, err := os.Stat(cand); err != nil {
+		if !exists(cand) {
+			if reserved != nil {
+				reserved[strings.ToLower(cand)] = true
+			}
 			return cand
 		}
 	}
@@ -66,16 +85,17 @@ func UniqueTarget(target string) string {
 
 // MoveResult 一条整理结果。
 type MoveResult struct {
-	Item    PhotoItem
-	Target  string
-	IsDup   bool
+	Item   PhotoItem
+	Target string
+	IsDup  bool
 }
 
 // PlanMoves 为选中照片生成整理计划。
 func PlanMoves(items []PhotoItem, dest, dateFmt string, byType, copy bool) []MoveResult {
 	out := make([]MoveResult, 0, len(items))
+	reserved := make(map[string]bool, len(items))
 	for _, it := range items {
-		target := UniqueTarget(BuildTarget(it, dest, dateFmt, byType))
+		target := uniqueTarget(BuildTarget(it, dest, dateFmt, byType), reserved)
 		out = append(out, MoveResult{Item: it, Target: target})
 	}
 	return out
@@ -83,25 +103,34 @@ func PlanMoves(items []PhotoItem, dest, dateFmt string, byType, copy bool) []Mov
 
 // ExecuteMoves 执行整理计划（copy=true 复制，否则移动），带进度回调。
 func ExecuteMoves(plan []MoveResult, copy bool, progress func(done, total int)) []MoveResult {
+	results, _ := ExecuteMovesWithFailures(plan, copy, progress)
+	return results
+}
+
+// ExecuteMovesWithFailures 与 ExecuteMoves 相同，但额外返回失败项，
+// 便于界面明确告知用户哪些文件没有整理成功（原实现静默跳过）。
+func ExecuteMovesWithFailures(plan []MoveResult, copy bool, progress func(done, total int)) ([]MoveResult, []MoveResult) {
 	results := make([]MoveResult, 0, len(plan))
+	failures := make([]MoveResult, 0)
 	for i, r := range plan {
-		if err := os.MkdirAll(filepath.Dir(r.Target), 0o755); err != nil {
-			continue // 单个失败不中断整批
+		var err error
+		if err = os.MkdirAll(filepath.Dir(r.Target), 0o755); err == nil {
+			if copy {
+				err = copyFile(r.Item.Path, r.Target)
+			} else {
+				err = moveFile(r.Item.Path, r.Target)
+			}
 		}
-		if copy {
-			if err := copyFile(r.Item.Path, r.Target); err == nil {
-				results = append(results, r)
-			}
+		if err == nil {
+			results = append(results, r)
 		} else {
-			if err := moveFile(r.Item.Path, r.Target); err == nil {
-				results = append(results, r)
-			}
+			failures = append(failures, r)
 		}
 		if progress != nil {
 			progress(i+1, len(plan))
 		}
 	}
-	return results
+	return results, failures
 }
 
 func moveFile(src, dst string) error {
