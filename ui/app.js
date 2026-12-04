@@ -300,7 +300,11 @@ document.getElementById('btnBrowseDst').addEventListener('click', async () => {
 document.getElementById('btnClearSrc').addEventListener('click', () => window.clearSrc());
 document.getElementById('btnReDetect').addEventListener('click', () => window.reDetect());
 document.getElementById('btnCopyLog').addEventListener('click', () => {
-  navigator.clipboard.writeText(document.getElementById('logView').textContent);
+  const text = document.getElementById('logView').textContent;
+  // 剪贴板 API 在 WebView2 里可能因权限被拒；失败要提示，不能静默。
+  navigator.clipboard.writeText(text).catch(() => {
+    appendLog('复制失败：剪贴板不可用，请手动选中文本复制', 'warn');
+  });
 });
 document.getElementById('btnClearLog').addEventListener('click', () => {
   document.getElementById('logView').textContent = '';
@@ -457,7 +461,13 @@ document.getElementById('btnScan').addEventListener('click', async () => {
   // 扫描走 Go 绑定，必须 await；失败时给出原因，而不是停在“扫描中…”。
   let items = [];
   try {
-    items = JSON.parse(await window.scanPhotos(src, recursive)) || [];
+    const raw = await window.scanPhotos(src, recursive);
+    // 空串表示“这次没扫”（例如有任务正在运行）：保持现有列表，别清空灯箱。
+    if (raw === null || raw === undefined || raw === '') {
+      setProgress(0, '未扫描');
+      return;
+    }
+    items = JSON.parse(raw) || [];
   } catch (e) {
     appendLog('扫描失败：' + (e && e.message ? e.message : e), 'error');
     setProgress(0, '扫描失败');
@@ -730,16 +740,19 @@ document.getElementById('btnOrganize').addEventListener('click', () => {
 
 // 整理完成/失败回调：Go 侧返回本次成功移动的路径；复制模式下源文件仍在，保留列表。
 window.onOrganizeDone = function(movedPaths, copyMode) {
+  // 先复位按钮：即使后面重画网格出错，也不能把界面卡在“整理中…”。
+  document.getElementById('btnOrganizeText').textContent = '开始整理';
+  document.getElementById('btnOrganize').dataset.running = 'false';
   if (Array.isArray(movedPaths) && movedPaths.length > 0 && !copyMode) {
     const gone = new Set(movedPaths);
     photoItems = photoItems.filter(it => !gone.has(it.path));
     gone.forEach(p => { delete photoSelection[p]; });
   }
-  const pages = Math.max(1, Math.ceil(photoItems.length / PAGE_SIZE));
+  // 页大小是动态算出来的，页数要用同一个函数，别再用写死的常量。
+  const pages = pageCount();
   if (photoPage >= pages) photoPage = pages - 1;
   renderPhotoGrid();
-  document.getElementById('btnOrganizeText').textContent = '开始整理';
-  document.getElementById('btnOrganize').dataset.running = 'false';
+  setProgress(100, photoItems.length ? '已选 ' + Object.keys(photoSelection).length + ' 张' : '整理完成');
 };
 
 document.getElementById('btnDeleteDup').addEventListener('click', async function() {
@@ -751,18 +764,28 @@ document.getElementById('btnDeleteDup').addEventListener('click', async function
     if (it.dupGroup > 0) (groups[it.dupGroup] = groups[it.dupGroup] || []).push(it);
   });
   const toDelete = [];
-  Object.values(groups).forEach(g => g.slice(1).forEach(it => toDelete.push(it.path)));
+  Object.values(groups).forEach(g => {
+    // 优先删明确标为重复的那些；只有它们缺失时才退回“每组保留第一张”，
+    // 免得列表被过滤/重排后把保留原件当成重复删掉。
+    const dups = g.filter(it => it.isDuplicate);
+    (dups.length ? dups : g.slice(1)).forEach(it => toDelete.push(it.path));
+  });
   if (toDelete.length === 0) { alert('没有可删除的重复项。'); return; }
   if (!confirm('将删除 ' + toDelete.length + ' 张重复照片（每组保留第一张），不可恢复。确认？')) return;
-  let n = 0;
+  let done = [];
   try {
-    n = await window.deleteDuplicates(JSON.stringify(toDelete));
+    // Go 返回真正删掉的路径：删除失败的项（占用、只读）要留在灯箱里，
+    // 否则界面显示“已删除”，磁盘上其实还在。
+    done = JSON.parse(await window.deleteDuplicates(JSON.stringify(toDelete)) || '[]') || [];
   } catch (e) {
     appendLog('删除重复项失败：' + (e && e.message ? e.message : e), 'error');
     return;
   }
-  appendLog('已删除 ' + n + ' 张重复照片', 'success');
-  photoItems = photoItems.filter(it => !toDelete.includes(it.path));
+  appendLog('已删除 ' + done.length + ' 张重复照片', 'success');
+  if (done.length < toDelete.length) {
+    appendLog((toDelete.length - done.length) + ' 张删除失败（可能被占用或只读），已保留在列表中', 'warn');
+  }
+  photoItems = photoItems.filter(it => !done.includes(it.path));
   photoSelection = {};
   renderPhotoGrid();
 });

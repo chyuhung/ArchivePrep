@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"image"
 	"image/color"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -790,5 +792,139 @@ func TestRawSavedUsesOriginalSize(t *testing.T) {
 	want := srcFi.Size() - outFi.Size()
 	if rep.stats.Saved != want {
 		t.Fatalf("Saved=%d, want %d（原始 RAW=%d 输出=%d）", rep.stats.Saved, want, srcFi.Size(), outFi.Size())
+	}
+}
+
+// 造一个“真实形状”的 RAW：文件头 256KB 内有 IFD0 + IFD1（小缩略图），
+// 大预览（>300KB）位于 256KB 之后。extractEmbeddedJPEG 应返回大预览。
+func TestExtractEmbeddedJPEGPrefersLargePreview(t *testing.T) {
+	const headLimit = exifReadLimit // 256KB
+	big := make([]byte, 400*1024)
+	big[0], big[1] = 0xFF, 0xD8
+	big[len(big)-2], big[len(big)-1] = 0xFF, 0xD9
+	small := tinyJPEG
+
+	// 布局：IFD0@8, IFD1@8+2+12+4, SubIFD@..., 小图紧跟头部, 大图在 512KB 处
+	ifd0 := 8
+	ifd1 := ifd0 + 2 + 12 + 4
+	sub := ifd1 + 2 + 2*12 + 4
+	smallOff := sub + 2 + 2*12 + 4
+	bigOff := 512 * 1024
+
+	buf := make([]byte, bigOff+len(big))
+	buf[0], buf[1] = 'I', 'I'
+	binary.LittleEndian.PutUint16(buf[2:], 42)
+	binary.LittleEndian.PutUint32(buf[4:], uint32(ifd0))
+
+	// IFD0：1 项 SubIFDs(0x014A)，next -> IFD1
+	binary.LittleEndian.PutUint16(buf[ifd0:], 1)
+	e := ifd0 + 2
+	binary.LittleEndian.PutUint16(buf[e:], 0x014A)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4) // LONG
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(sub))
+	binary.LittleEndian.PutUint32(buf[ifd0+2+12:], uint32(ifd1))
+
+	// IFD1：2 项，小缩略图（文件头内）
+	binary.LittleEndian.PutUint16(buf[ifd1:], 2)
+	e = ifd1 + 2
+	binary.LittleEndian.PutUint16(buf[e:], 0x0201)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(smallOff))
+	e += 12
+	binary.LittleEndian.PutUint16(buf[e:], 0x0202)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(len(small)))
+	binary.LittleEndian.PutUint32(buf[ifd1+2+2*12:], 0)
+	copy(buf[smallOff:], small)
+
+	// SubIFD：2 项，大预览（文件头之外）
+	binary.LittleEndian.PutUint16(buf[sub:], 2)
+	e = sub + 2
+	binary.LittleEndian.PutUint16(buf[e:], 0x0201)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(bigOff))
+	e += 12
+	binary.LittleEndian.PutUint16(buf[e:], 0x0202)
+	binary.LittleEndian.PutUint16(buf[e+2:], 4)
+	binary.LittleEndian.PutUint32(buf[e+4:], 1)
+	binary.LittleEndian.PutUint32(buf[e+8:], uint32(len(big)))
+	binary.LittleEndian.PutUint32(buf[sub+2+2*12:], 0)
+	copy(buf[bigOff:], big)
+
+	p := filepath.Join(t.TempDir(), "shot.arw")
+	if err := os.WriteFile(p, buf, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if smallOff >= headLimit {
+		t.Fatalf("测试构造错误：缩略图不在文件头内 (%d)", smallOff)
+	}
+	got, err := extractEmbeddedJPEG(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(big) {
+		t.Fatalf("取到的是 %d 字节的预览，期望 %d 字节的大预览（很可能拿到了 IFD1 缩略图）", len(got), len(big))
+	}
+}
+
+// 竖拍照片（像素横放 + EXIF Orientation=6）压缩后：像素必须真的转正，
+// 且 EXIF 方向标签重置为 1，否则用资源管理器再看又会被转一次。
+func TestCompressOrientationEndToEnd(t *testing.T) {
+	const w, h = 300, 150
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	quad := []color.RGBA{{255, 0, 0, 255}, {0, 200, 0, 255}, {0, 0, 255, 255}, {255, 220, 0, 255}}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := 0
+			if x >= w/2 {
+				i++
+			}
+			if y >= h/2 {
+				i += 2
+			}
+			img.Set(x, y, quad[i])
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "rot.jpg")
+	if err := os.WriteFile(src, injectJPEGExif(buf.Bytes(), buildExifAPP1(6)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileOrientation(src); got != 6 {
+		t.Fatalf("源方向 = %d, want 6", got)
+	}
+
+	dst := filepath.Join(t.TempDir(), "out")
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 95,
+		Workers: 1, EnableImage: true}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressImage(context.Background(), cfg, &testReporter{}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(dst, "rot.jpg")
+	if got := fileOrientation(out); got != 1 {
+		t.Fatalf("输出方向标签 = %d, want 1（应重置，避免二次旋转）", got)
+	}
+	got, err := imaging.Open(out, imaging.AutoOrientation(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.Bounds(); b.Dx() != h || b.Dy() != w {
+		t.Fatalf("输出尺寸 = %dx%d, want %dx%d（像素应已转正）", b.Dx(), b.Dy(), h, w)
+	}
+	// 顺时针 90° 后，原左上角（红）落到右上角。
+	r, g, bl, _ := got.At(h-1, 0).RGBA()
+	if r < 0xC000 || g > 0x4000 || bl > 0x4000 {
+		t.Fatalf("右上角颜色 = (%d,%d,%d)，期望红", r>>8, g>>8, bl>>8)
 	}
 }

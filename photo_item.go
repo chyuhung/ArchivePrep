@@ -9,18 +9,18 @@ import (
 
 // PhotoItem 一张待整理照片的全部信息。
 type PhotoItem struct {
-	Path        string
-	Size        int64
-	ModTime     time.Time
+	Path         string
+	Size         int64
+	ModTime      time.Time
 	CreationTime time.Time
-	ExifDate    *time.Time // EXIF 拍摄时间（可能缺失）
+	ExifDate     *time.Time // EXIF 拍摄时间（可能缺失）
 	FileNameDate *time.Time // 从文件名解析出的日期（可能缺失）
 
-	DateSource  string // 最终采用的日期来源：EXIF / 创建时间 / 修改时间 / 文件名 / 无
+	DateSource   string    // 最终采用的日期来源：EXIF / 创建时间 / 修改时间 / 文件名 / 无
 	ResolvedDate time.Time // 归档依据的日期（零值表示无有效日期）
-	SHA256      string
-	IsDuplicate bool
-	DupGroup    int
+	SHA256       string
+	IsDuplicate  bool
+	DupGroup     int
 }
 
 // minValidYear 早于该年份的日期视为无效（如相机时钟错误产生的 1970）。

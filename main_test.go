@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -596,7 +597,7 @@ func TestPlanMovesNoTargetCollision(t *testing.T) {
 		{Path: filepath.Join("a", "IMG.jpg"), ResolvedDate: date, DateSource: "EXIF"},
 		{Path: filepath.Join("b", "IMG.jpg"), ResolvedDate: date, DateSource: "EXIF"},
 	}
-	plan := PlanMoves(items, "dest", "2026-01", false, false)
+	plan := PlanMoves(items, "dest", "2026-01", false)
 	if len(plan) != 2 || plan[0].Target == plan[1].Target {
 		t.Fatalf("目标冲突: %+v", plan)
 	}
@@ -618,6 +619,51 @@ func TestDedupeMarksWholeGroup(t *testing.T) {
 	}
 	if items[0].IsDuplicate || !items[1].IsDuplicate {
 		t.Fatal("应保留第一张，标记第二张为重复")
+	}
+}
+
+// 体积唯一的文件不可能重复，应该被直接跳过（不读盘、不参与分组）；
+// 体积相同但内容不同的文件仍要按哈希区分。
+func TestComputeHashesSizePrefilter(t *testing.T) {
+	dir := t.TempDir()
+	same := []byte("0123456789")
+	p1 := filepath.Join(dir, "a.jpg")
+	p2 := filepath.Join(dir, "b.jpg")
+	p3 := filepath.Join(dir, "c.jpg")
+	p4 := filepath.Join(dir, "d.jpg")
+	if err := os.WriteFile(p1, same, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, same, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p3, []byte("012345678X"), 0644); err != nil { // 同体积，内容不同
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p4, []byte("unique-size"), 0644); err != nil { // 体积唯一
+		t.Fatal(err)
+	}
+
+	items := []PhotoItem{
+		{Path: p1, Size: int64(len(same))},
+		{Path: p2, Size: int64(len(same))},
+		{Path: p3, Size: int64(len(same))},
+		{Path: p4, Size: int64(len("unique-size"))},
+	}
+	if groups := ComputeHashes(items, nil); groups != 1 {
+		t.Fatalf("重复组数 = %d，期望 1", groups)
+	}
+	if items[3].SHA256 != "" {
+		t.Error("体积唯一的文件不应被读取计算哈希")
+	}
+	if items[0].IsDuplicate || !items[1].IsDuplicate {
+		t.Fatal("同内容的两张应保留第一张")
+	}
+	if items[2].IsDuplicate {
+		t.Fatal("同体积但内容不同，不应判为重复")
+	}
+	if got := GroupDuplicates(items); len(got) != 1 || len(got[0]) != 2 {
+		t.Fatalf("重复分组 = %v，期望 1 组 2 张", got)
 	}
 }
 
@@ -718,5 +764,98 @@ func TestToolPathJSAutoFlag(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `el.dataset.auto === '1'`) {
 		t.Fatal("前端自动标记约定已变化，请同步 Go 侧 toolPathJS")
+	}
+}
+
+func TestAvoidSelfOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.jpg")
+	if got := avoidSelfOverwrite(src, src); got != filepath.Join(dir, "a_compressed.jpg") {
+		t.Fatalf("同路径应加后缀，得到 %q", got)
+	}
+	other := filepath.Join(dir, "b.jpg")
+	if got := avoidSelfOverwrite(other, src); got != other {
+		t.Fatalf("不同路径不应改名，得到 %q", got)
+	}
+	// 大小写不同也算同一个文件（Windows）。
+	upper := filepath.Join(dir, "A.JPG")
+	if got := avoidSelfOverwrite(upper, src); got != filepath.Join(dir, "A_compressed.JPG") {
+		t.Fatalf("大小写不同也应视为同一文件，得到 %q", got)
+	}
+}
+
+// 输出目录恰好是源文件所在目录时，绝不能把源文件本身写掉。
+func TestCompressDoesNotOverwriteSourceFile(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "only.jpg")
+	writeTestImage(t, src)
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Config{SrcPaths: []string{src}, DstPath: dir, Ratio: 0.5, Quality: 60,
+		Workers: 1, Overwrite: true, EnableImage: true}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	rep := &testReporter{}
+	if err := compressImage(context.Background(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("源文件被覆盖了")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "only_compressed.jpg")); err != nil {
+		t.Fatalf("没有生成带 _compressed 的输出: %v", err)
+	}
+}
+
+// Windows 路径大小写不敏感：嵌套校验必须能识别出“大小写不同的同一个目录”。
+func TestPathsNestedCaseInsensitive(t *testing.T) {
+	parent := `D:/Photos`
+	if !pathsNested(parent, `d:/photos/out`) {
+		t.Fatal("大小写不同的嵌套目录未被识别")
+	}
+	if pathsNested(parent, `D:/Photos2/out`) {
+		t.Fatal("前缀相同但不是子目录，误判为嵌套")
+	}
+	if !pathsNested(parent, parent) {
+		t.Fatal("同一目录应视为嵌套")
+	}
+}
+
+// 源路径回填脚本必须让 dataset.paths 保持合法 JSON：Windows 路径全是反斜杠，
+// 转义错一层就会变成 ["D:/photos"]，JSON.parse 直接失败（表现为源路径“看着有、实际为空”）。
+func TestSourcesJSParsesBack(t *testing.T) {
+	paths := []string{`D:/photos/2024`, `E:/a"b/c.jpg`}
+	js := sourcesJS(paths)
+
+	const marker = "el.dataset.paths="
+	i := strings.Index(js, marker)
+	if i < 0 {
+		t.Fatalf("脚本里找不到 dataset.paths: %s", js)
+	}
+	lit := strings.TrimSuffix(js[i+len(marker):], "; }")
+	// jsStr 产出的是 JSON 字符串字面量，与 Go 的双引号字面量语义一致。
+	decoded, err := strconv.Unquote(lit)
+	if err != nil {
+		t.Fatalf("字面量无法还原: %v (%s)", err, lit)
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(decoded), &got); err != nil {
+		t.Fatalf("还原后的 JSON 无法解析: %v (%q)", err, decoded)
+	}
+	if len(got) != len(paths) {
+		t.Fatalf("路径数 = %d，期望 %d", len(got), len(paths))
+	}
+	for i := range paths {
+		if got[i] != paths[i] {
+			t.Fatalf("第 %d 条路径 = %q，期望 %q", i, got[i], paths[i])
+		}
 	}
 }

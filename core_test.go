@@ -163,7 +163,7 @@ func TestScanDedupeOrganizeReport(t *testing.T) {
 	}
 
 	// 3) 整理计划与执行
-	plan := PlanMoves(items, dest, "2026-01", false, false)
+	plan := PlanMoves(items, dest, "2026-01", false)
 	targets := map[string]string{}
 	for _, r := range plan {
 		targets[filepath.Base(r.Item.Path)] = r.Target

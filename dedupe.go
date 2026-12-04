@@ -10,37 +10,65 @@ import (
 
 // ComputeHashes 给每张照片算 SHA-256 并标记重复项，返回重复组数。
 // 同一哈希组内第一张（扫描顺序）为保留原件，其余标记为重复。
+//
+// 内容相同的文件体积必然相同，所以先按体积分组：只有体积撞车的文件才需要真正
+// 读盘算哈希。照片库里绝大多数文件体积唯一，这一步能省掉绝大部分 I/O ——
+// 扫描上万张照片时，原来要把整个库读一遍（几分钟），现在通常只剩几十次读取。
+// 体积未知（<=0）的文件无法参与这个预筛，仍按原样计算。
 func ComputeHashes(items []PhotoItem, progress func(done, total int)) int {
-	total := len(items)
 	for i := range items {
-		hash, err := sha256Of(items[i].Path)
-		if err != nil {
-			hash = ""
+		items[i].SHA256 = ""
+		items[i].IsDuplicate = false
+		items[i].DupGroup = 0
+	}
+
+	bySize := make(map[int64][]int, len(items))
+	var candidates []int
+	for i := range items {
+		if items[i].Size <= 0 {
+			candidates = append(candidates, i) // 体积未知：直接作为候选
+			continue
 		}
-		items[i].SHA256 = hash
+		bySize[items[i].Size] = append(bySize[items[i].Size], i)
+	}
+	for _, idxs := range bySize {
+		if len(idxs) > 1 {
+			candidates = append(candidates, idxs...)
+		}
+	}
+	sort.Ints(candidates) // 保持扫描顺序，保证“第一张保留”稳定
+
+	for n, i := range candidates {
+		if h, err := sha256Of(items[i].Path); err == nil {
+			items[i].SHA256 = h
+		}
 		if progress != nil {
-			progress(i+1, total)
+			progress(n+1, len(candidates))
 		}
 	}
 
-	groups := map[string][]int{}
-	for i, it := range items {
-		if it.SHA256 != "" {
-			groups[it.SHA256] = append(groups[it.SHA256], i)
+	groups := make(map[string][]int, len(candidates))
+	for _, i := range candidates {
+		if items[i].SHA256 != "" {
+			groups[items[i].SHA256] = append(groups[items[i].SHA256], i)
 		}
 	}
+
+	// 组号按扫描顺序分配，保证同一批照片每次扫描得到的组号一致。
 	groupID := 0
-	for _, idxs := range groups {
-		if len(idxs) > 1 {
+	assigned := make(map[string]int, len(groups))
+	for _, i := range candidates {
+		h := items[i].SHA256
+		if h == "" || len(groups[h]) < 2 {
+			continue
+		}
+		if _, ok := assigned[h]; !ok {
 			groupID++
-			// 保留项也要带组号：前端按 DupGroup 分组删除时才能知道
-			// “每组第一张”是哪张，避免残留一张重复文件。
-			for _, idx := range idxs {
-				items[idx].DupGroup = groupID
-			}
-			for _, idx := range idxs[1:] {
-				items[idx].IsDuplicate = true
-			}
+			assigned[h] = groupID
+		}
+		items[i].DupGroup = assigned[h]
+		if i != groups[h][0] {
+			items[i].IsDuplicate = true
 		}
 	}
 	return groupID

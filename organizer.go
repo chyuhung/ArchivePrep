@@ -150,7 +150,13 @@ func uniqueTarget(target string, reserved map[string]bool) string {
 			return cand
 		}
 	}
-	panic(fmt.Sprintf("无法为 %s 生成不冲突的文件名", target))
+	// 极端情况（同名文件上千个）兜底：用纳秒时间戳，绝不 panic。
+	// 界面线程因文件名冲突崩掉，比文件名难看严重得多。
+	cand := filepath.Join(dir, fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext))
+	if reserved != nil {
+		reserved[strings.ToLower(cand)] = true
+	}
+	return cand
 }
 
 // MoveResult 一条整理结果。
@@ -160,8 +166,9 @@ type MoveResult struct {
 	IsDup  bool
 }
 
-// PlanMoves 为选中照片生成整理计划。
-func PlanMoves(items []PhotoItem, dest, dateFmt string, byType, copy bool) []MoveResult {
+// PlanMoves 为选中照片生成整理计划。移动还是复制由 ExecuteMoves 决定，
+// 规划阶段两者结果相同（都要避开已存在的目标），所以这里不接收 copy 参数。
+func PlanMoves(items []PhotoItem, dest, dateFmt string, byType bool) []MoveResult {
 	out := make([]MoveResult, 0, len(items))
 	reserved := make(map[string]bool, len(items))
 	for _, it := range items {
@@ -224,7 +231,17 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst) // 半截文件不能留：目标目录里出现损坏照片比失败更难查
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	// 复制模式下时间戳必须一起带过去：否则归档里的照片会变成“今天创建”，
+	// 以后重新扫描这批归档时又被当成新照片，日期全乱。
+	_ = copyFileTimes(src, dst)
+	return nil
 }

@@ -24,6 +24,17 @@ func reportFileProgress(rep Reporter, src string, pct float64) {
 	}
 }
 
+// discardPartial 删除失败或取消时写了一半的输出文件。
+// 必须删掉：否则下一次运行会因为它“已存在”而跳过，用户拿到的是损坏文件。
+func discardPartial(dst string) {
+	if dst == "" {
+		return
+	}
+	if fi, err := os.Stat(dst); err == nil && !fi.IsDir() {
+		_ = os.Remove(dst)
+	}
+}
+
 func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tools Tools, rep Reporter, fi os.FileInfo) jobResult {
 	res := jobResult{src: srcFile, dst: dstFile}
 
@@ -96,6 +107,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
+			discardPartial(dstFile)
 			res.err = errors.New("已取消")
 			return res
 		}
@@ -123,9 +135,11 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 				res.note = "音频已重新编码（源音频编码不被 MP4 容器支持）"
 				return res
 			}
+			discardPartial(dstFile)
 			res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg+"\n"+errBuf2.String(), 4))
 			return res
 		}
+		discardPartial(dstFile)
 		res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg, 4))
 		return res
 	}

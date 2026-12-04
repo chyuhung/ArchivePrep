@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -509,9 +510,14 @@ func commonParent(paths []string) string {
 }
 
 // pathsNested 判断 child 是否位于 parent 内部（含相等）。
+// Windows 路径不区分大小写，必须先统一大小写再算相对路径，否则
+// "D://Photos" 与 "d://photos//out" 会被当成两个无关目录，嵌套校验形同虚设。
 func pathsNested(parent, child string) bool {
 	if parent == "" || child == "" {
 		return false
+	}
+	if runtime.GOOS == "windows" {
+		parent, child = strings.ToLower(parent), strings.ToLower(child)
 	}
 	rel, err := filepath.Rel(parent, child)
 	if err != nil {
@@ -573,6 +579,22 @@ func (cfg Config) sourceSideOutput(src string) string {
 
 func replaceExt(p, ext string) string {
 	return strings.TrimSuffix(p, filepath.Ext(p)) + ext
+}
+
+// avoidSelfOverwrite 在输出路径与源文件是同一个文件时追加 _compressed 后缀。
+// 场景：源选了单个文件、输出目录正好是它所在目录、格式又保持原样。
+// 不处理的话，“覆盖”模式下会把源文件本身写掉，原图就没了。
+func avoidSelfOverwrite(dst, src string) string {
+	da, err1 := filepath.Abs(dst)
+	sa, err2 := filepath.Abs(src)
+	if err1 != nil || err2 != nil {
+		return dst
+	}
+	if !strings.EqualFold(filepath.Clean(da), filepath.Clean(sa)) {
+		return dst
+	}
+	ext := filepath.Ext(dst)
+	return strings.TrimSuffix(dst, ext) + "_compressed" + ext
 }
 
 func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
@@ -646,7 +668,7 @@ func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
 					return nil
 				}
 				if fi.IsDir() {
-					if path == absDst {
+					if strings.EqualFold(filepath.Clean(path), filepath.Clean(absDst)) {
 						return filepath.SkipDir
 					}
 					return nil
@@ -737,7 +759,7 @@ loop:
 		if cfg.OutputToSource {
 			dst = cfg.sourceSideOutput(it.src)
 		} else {
-			dst = cfg.outputPath(absDst, it.rel, it.src)
+			dst = avoidSelfOverwrite(cfg.outputPath(absDst, it.rel, it.src), it.src)
 		}
 		dst = dedupeOutput(dst, seenDst)
 
@@ -894,9 +916,13 @@ func encodeImage(srcFile, dstFile string, cfg Config) error {
 
 	if err := encodeImageTo(f, img, dstFile, cfg.Quality); err != nil {
 		f.Close()
+		// 写了一半的文件必须删掉：否则下次运行时它会被当成“输出已存在”而跳过，
+		// 用户就永远拿到一张损坏的图。
+		os.Remove(dstFile)
 		return err
 	}
 	if err := f.Close(); err != nil {
+		os.Remove(dstFile)
 		return fmt.Errorf("写入图片失败: %v", err)
 	}
 

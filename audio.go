@@ -119,6 +119,7 @@ func processAudio(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
+			discardPartial(dstFile)
 			res.err = errors.New("已取消")
 			return res
 		}
@@ -126,6 +127,7 @@ func processAudio(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 		if msg == "" {
 			msg = err.Error()
 		}
+		discardPartial(dstFile)
 		res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg, 4))
 		return res
 	}

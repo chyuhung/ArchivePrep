@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/moxcomic/go-webview"
@@ -168,7 +169,7 @@ func runWebviewGUI() error {
 		// 整理模式
 		"scanPhotos":       func(src string, recursive bool) string { return scanPhotosWebview(w, src, recursive) },
 		"organizePhotos":   func(cfgJSON string) { organizePhotosWebview(w, cfgJSON) },
-		"deleteDuplicates": func(pathsJSON string) int { return deleteDuplicatesWebview(w, pathsJSON) },
+		"deleteDuplicates": func(pathsJSON string) string { return deleteDuplicatesWebview(w, pathsJSON) },
 		"getThumb":         func(path string) string { return getThumbWebview(w, path) },
 		"getLargeThumb":    func(path string) string { return getLargeThumbWebview(w, path) },
 		"openFolder":       func(path string) { openFolder(path) },
@@ -212,7 +213,7 @@ func jsStr(s string) string {
 type webviewState struct {
 	w         webview.WebView
 	cancel    context.CancelFunc
-	running   bool
+	running   atomic.Bool // 界面线程与后台 goroutine 都会读写，必须是原子量
 	sources   []string
 	thumbs    *ThumbCache
 	thumbsBig *ThumbCache
@@ -317,13 +318,26 @@ func loadSettingsWebview(w webview.WebView) {
 	})
 }
 
-// readSettingsFile 读取 settings.ini 全部内容（不存在时返回空串）。
-func readSettingsFile() string {
-	data, err := os.ReadFile("settings.ini")
+// settingsPath 返回设置文件的主路径：程序所在目录。
+// 之前用相对路径 "settings.ini" 依赖“工作目录”，从快捷方式或资源管理器启动时
+// 工作目录可能是别处，设置就会看起来“记不住”。exe 目录不可写时下面各函数回退到工作目录。
+func settingsPath() string {
+	exe, err := os.Executable()
 	if err != nil {
-		return ""
+		return "settings.ini"
 	}
-	return string(data)
+	return filepath.Join(filepath.Dir(exe), "settings.ini")
+}
+
+// readSettingsFile 读取 settings.ini 全部内容（不存在时返回空串）。
+// 先读 exe 目录，再兼容旧版放在工作目录里的那份。
+func readSettingsFile() string {
+	for _, p := range []string{settingsPath(), "settings.ini"} {
+		if data, err := os.ReadFile(p); err == nil {
+			return string(data)
+		}
+	}
+	return ""
 }
 
 // splitIniLine 把 "key=value" 拆为两段；value 可含 "="。
@@ -340,7 +354,12 @@ func saveSettings(ini string) {
 	if strings.TrimSpace(ini) == "" {
 		return
 	}
-	_ = os.WriteFile("settings.ini", []byte(ini+"\n"), 0644)
+	data := []byte(ini + "\n")
+	if err := os.WriteFile(settingsPath(), data, 0644); err == nil {
+		return
+	}
+	// exe 目录只读（例如放在 Program Files）：退回工作目录，至少这次能记住。
+	_ = os.WriteFile("settings.ini", data, 0644)
 }
 
 // sliderSetupJS 生成滑块初始化脚本。val 必须是纯数字，label 可带单位；
@@ -494,12 +513,21 @@ func applySettings(w webview.WebView, data string) {
 	w.Eval("window.refreshExtGroups && window.refreshExtGroups(); window.refreshContext && window.refreshContext();")
 }
 
+// sourcesJS 生成把源路径写回界面的脚本。
+// dataset.paths 里存的是“JSON 文本”，必须用 jsStr 做字符串字面量转义：
+// 直接塞进单引号里会让 JS 把 JSON 中的 \\ 还原成 \，JSON.parse 随即报
+// “Bad escaped character”，表现为重启/拖入后源路径看着有、实际却是空的。
+func sourcesJS(sources []string) string {
+	pathsJSON, _ := json.Marshal(sources)
+	return fmt.Sprintf("var el=document.getElementById('srcPath'); if(el){ el.value=%s; el.dataset.paths=%s; }",
+		jsStr(strings.Join(sources, "\n")), jsStr(string(pathsJSON)))
+}
+
 func setSourcesWebview(w webview.WebView, sources []string) {
 	wvState.sources = sources
-	pathsJSON, _ := json.Marshal(sources)
+	script := sourcesJS(sources)
 	w.Dispatch(func() {
-		w.Eval(fmt.Sprintf("document.getElementById('srcPath').value = '%s'; document.getElementById('srcPath').dataset.paths = '%s';",
-			jsEscape(strings.Join(sources, "\n")), string(pathsJSON)))
+		w.Eval(script)
 	})
 }
 
@@ -613,7 +641,7 @@ func (w configWire) toConfig() Config {
 }
 
 func startWithConfigWebview(w webview.WebView, cfgJSON string) {
-	if wvState.running {
+	if wvState.running.Load() {
 		if wvState.cancel != nil {
 			wvState.cancel()
 		}
@@ -634,7 +662,7 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 	// 用户确认开始处理：先把当前界面设置持久化，即使随后取消也不丢失。
 	w.Eval("if (window.buildSettingsIni) window.saveSettings(window.buildSettingsIni());")
 
-	wvState.running = true
+	wvState.running.Store(true)
 	w.Eval("document.getElementById('btnStartText').textContent = '取消'; document.getElementById('btnStart').dataset.running = 'true';")
 	w.Eval("document.getElementById('btnStart').querySelector('use').setAttribute('href','#i-stop');")
 	w.Eval("document.getElementById('logView').textContent = '';")
@@ -649,7 +677,7 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 		err := compressImage(ctx, cfg, rep)
 		cancel()
 		w.Eval(fmt.Sprintf("document.title = 'ArchivePrep v%s';", version))
-		wvState.running = false
+		wvState.running.Store(false)
 		w.Eval("document.getElementById('btnStartText').textContent = '开始压缩'; document.getElementById('btnStart').dataset.running = 'false';")
 		w.Eval("document.getElementById('btnStart').querySelector('use').setAttribute('href','#i-play');")
 		if err != nil {
@@ -661,7 +689,7 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 }
 
 func onDropFilesWebview(w webview.WebView, paths []string) {
-	if wvState.running || len(paths) == 0 {
+	if wvState.running.Load() || len(paths) == 0 {
 		return
 	}
 	var keep []string
@@ -715,6 +743,12 @@ func scanPhotosWebview(w webview.WebView, src string, recursive bool) string {
 	if src == "" {
 		return "[]"
 	}
+	// 整理/压缩进行中不允许重扫：后台正在读 wvState.sortItems，
+	// 这时替换整份列表会让报告与界面错位（也可能踩到并发读写）。
+	if wvState.running.Load() {
+		w.Eval("appendLog('任务进行中，暂时不能重新扫描', 'warn')")
+		return "" // 空串＝“本次没有结果”，前端保持现有列表不动
+	}
 	if _, err := os.Stat(src); err != nil {
 		w.Eval("appendLog('源文件夹不存在：' + " + jsStr(src) + ", 'error')")
 		return "[]"
@@ -758,7 +792,7 @@ func finishOrganizeUI(w webview.WebView, movedPaths []string, copyMode bool) {
 
 // organizePhotosWebview 执行整理：移动/复制到 年/月 目录，重复/无日期分流。
 func organizePhotosWebview(w webview.WebView, cfgJSON string) {
-	if wvState.running {
+	if wvState.running.Load() {
 		w.Eval("appendLog('已有任务进行中，请稍候', 'warn')")
 		return
 	}
@@ -811,13 +845,16 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 		return
 	}
 
-	plan := PlanMoves(items, cfg.Dest, cfg.DateFmt, cfg.ByType, cfg.Copy)
-	wvState.running = true
+	plan := PlanMoves(items, cfg.Dest, cfg.DateFmt, cfg.ByType)
+	// 整理用的是另一组设置（日期目录、复制/移动、子文件夹）。这里同样落盘，
+	// 否则只整理不压缩的用户重启后又回到默认值。
+	w.Eval("if (window.buildSettingsIni) window.saveSettings(window.buildSettingsIni());")
+	wvState.running.Store(true)
 	w.Eval("document.getElementById('btnOrganizeText').textContent = '整理中…'; document.getElementById('btnOrganize').dataset.running = 'true';")
 	w.Eval("setProgress(0, '正在整理…');")
 
 	go func() {
-		defer func() { wvState.running = false }()
+		defer func() { wvState.running.Store(false) }()
 		results, failures := ExecuteMovesWithFailures(plan, cfg.Copy, func(done, total int) {
 			w.Eval(fmt.Sprintf("setProgress(%d, '整理中 %d/%d')", done*100/max(1, total), done, total))
 		})
@@ -854,20 +891,35 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 		for _, r := range results {
 			moved = append(moved, r.Item.Path)
 		}
-		wvState.running = false
+		// 移动模式下源文件已经不在原处：内部列表必须同步剔除，否则第二次整理时
+		// “扫描总数 / 重复分组”仍是旧数据，还会把已经不存在的路径算进报告。
+		if !cfg.Copy && len(moved) > 0 {
+			gone := make(map[string]bool, len(moved))
+			for _, p := range moved {
+				gone[p] = true
+			}
+			kept := make([]PhotoItem, 0, len(wvState.sortItems))
+			for _, it := range wvState.sortItems {
+				if !gone[it.Path] {
+					kept = append(kept, it)
+				}
+			}
+			wvState.sortItems = kept
+		}
+		wvState.running.Store(false)
 		finishOrganizeUI(w, moved, cfg.Copy)
 	}()
 }
 
 // deleteDuplicatesWebview 删除重复照片（每组保留第一张）。
-func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) int {
-	if wvState.running {
+func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) string {
+	if wvState.running.Load() {
 		w.Eval("appendLog('整理进行中，暂不能删除重复项', 'warn')")
-		return 0
+		return "[]"
 	}
 	var paths []string
 	if err := json.Unmarshal([]byte(pathsJSON), &paths); err != nil {
-		return 0
+		return "[]"
 	}
 	// 只允许删除当前扫描结果中确实标记为重复的项。
 	dupSet := map[string]bool{}
@@ -876,19 +928,14 @@ func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) int {
 			dupSet[it.Path] = true
 		}
 	}
-	deleted := 0
+	removed := map[string]bool{}
 	for _, p := range paths {
 		if !dupSet[p] {
 			continue
 		}
 		if err := os.Remove(p); err == nil {
-			deleted++
+			removed[p] = true
 		}
-	}
-	// 从列表移除已删除项
-	removed := map[string]bool{}
-	for _, p := range paths {
-		removed[p] = true
 	}
 	var kept []PhotoItem
 	for _, it := range wvState.sortItems {
@@ -897,7 +944,16 @@ func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) int {
 		}
 	}
 	wvState.sortItems = kept
-	return deleted
+
+	// 只回报真正删掉的路径：前端按这个列表同步界面，删除失败的项还留在灯箱里。
+	deleted := make([]string, 0, len(removed))
+	for _, p := range paths {
+		if removed[p] {
+			deleted = append(deleted, p)
+		}
+	}
+	b, _ := json.Marshal(deleted)
+	return string(b)
 }
 
 // previewDateFmt 用一张照片的日期渲染日期目录格式，供界面实时回显。

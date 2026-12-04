@@ -134,24 +134,50 @@ func decodeRaw(ctx context.Context, srcFile string, tools Tools, tmpDir string) 
 
 // extractEmbeddedJPEG 从 RAW 中提取最大的内嵌 JPEG 预览。
 // 先按 TIFF IFD 结构精确提取，失败则全文件扫描 SOI/EOI。
+//
+// 注意：只读文件头可能只看到 IFD1 里的小缩略图（约 160×120），而相机存的大预览
+// 往往在几百 KB 之后。因此头部结果“被截断”或“明显偏小”时必须重读全文件再比一次，
+// 否则 RAW 回退出来的图会小到没法看。
 func extractEmbeddedJPEG(path string) ([]byte, error) {
-	// 先用限制读取量尝试 TIFF IFD 解析（EXIF/预览偏移通常在文件头部）。
-	head, err := readFileHead(path, exifReadLimit)
-	if err == nil {
-		if j := tiffEmbeddedJPEG(head); j != nil {
-			return j, nil
+	const minPreview = 128 * 1024 // 低于这个体积基本可以断定是缩略图而不是预览
+
+	head, herr := readFileHead(path, exifReadLimit)
+	var (
+		headBest  []byte
+		headTrunc bool
+	)
+	if herr == nil {
+		headBest, headTrunc = tiffEmbeddedJPEGInfo(head)
+		if headBest != nil && !headTrunc && len(headBest) >= minPreview {
+			return headBest, nil
 		}
 	}
-	// 回退：全文件扫描（CR3/RAF 等非 TIFF 容器）。
+
+	// 需要全量数据：正则容器（CR3/RAF）或头部只给出了缩略图 / 被截断的候选。
+	st, serr := os.Stat(path)
+	needFull := serr != nil || st.Size() > int64(len(head))
+	if !needFull {
+		if headBest != nil {
+			return headBest, nil
+		}
+		return nil, errors.New("未找到内嵌预览")
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if headBest != nil {
+			return headBest, nil // 全读失败时至少给出头部找到的那张
+		}
 		return nil, err
 	}
-	if j := tiffEmbeddedJPEG(data); j != nil {
+	if j, _ := tiffEmbeddedJPEGInfo(data); j != nil {
 		return j, nil
 	}
 	if j := scanLargestJPEG(data); j != nil {
 		return j, nil
+	}
+	if headBest != nil {
+		return headBest, nil
 	}
 	return nil, errors.New("未找到内嵌预览")
 }
@@ -162,8 +188,16 @@ func isJPEG(b []byte) bool {
 
 // tiffEmbeddedJPEG 遍历 TIFF IFD（含 SubIFD），取最大且以 SOI 开头的 JPEGInterchangeFormat 数据。
 func tiffEmbeddedJPEG(data []byte) []byte {
+	best, _ := tiffEmbeddedJPEGInfo(data)
+	return best
+}
+
+// tiffEmbeddedJPEGInfo 与 tiffEmbeddedJPEG 相同，另返回“数据看起来被截断”的标记：
+// 遇到过完整落在 data 之外的预览区间，说明调用方只读到了文件的一部分，
+// 应该用全量数据重试，否则可能只拿到更小的缩略图。
+func tiffEmbeddedJPEGInfo(data []byte) (best []byte, truncated bool) {
 	if len(data) < 8 {
-		return nil
+		return nil, false
 	}
 	var order binary.ByteOrder
 	switch {
@@ -172,17 +206,16 @@ func tiffEmbeddedJPEG(data []byte) []byte {
 	case data[0] == 'M' && data[1] == 'M':
 		order = binary.BigEndian
 	default:
-		return nil
+		return nil, false
 	}
 
 	first := order.Uint32(data[4:8])
 	if first == 0 || int(first) >= len(data) {
-		return nil
+		return nil, false
 	}
 
 	stack := []uint32{first}
 	visited := map[uint32]bool{}
-	var best []byte
 
 	for len(stack) > 0 {
 		ifd := stack[len(stack)-1]
@@ -199,6 +232,7 @@ func tiffEmbeddedJPEG(data []byte) []byte {
 		for i := 0; i < n; i++ {
 			e := base + i*12
 			if e+12 > len(data) {
+				truncated = true
 				break
 			}
 			tag := order.Uint16(data[e:])
@@ -219,7 +253,10 @@ func tiffEmbeddedJPEG(data []byte) []byte {
 
 		if jpegOff > 0 && jpegLen > 0 {
 			end := int(jpegOff) + int(jpegLen)
-			if end <= len(data) && jpegLen > uint32(len(best)) {
+			if end > len(data) {
+				// 区间越过已读窗口：可能是更完整的大预览，需要全量数据再判定。
+				truncated = true
+			} else if jpegLen > uint32(len(best)) {
 				if c := data[jpegOff:end]; isJPEG(c) {
 					best = c
 				}
@@ -227,13 +264,15 @@ func tiffEmbeddedJPEG(data []byte) []byte {
 		}
 
 		next := base + n*12
-		if next+4 <= len(data) {
-			if nxt := order.Uint32(data[next:]); nxt != 0 {
-				stack = append(stack, nxt)
-			}
+		if next+4 > len(data) {
+			truncated = true
+			continue
+		}
+		if nxt := order.Uint32(data[next:]); nxt != 0 {
+			stack = append(stack, nxt)
 		}
 	}
-	return best
+	return best, truncated
 }
 
 // readOffsetList 读取 IFD 中一个偏移量数组（如 SubIFDs）。

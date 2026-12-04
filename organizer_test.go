@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -113,5 +114,34 @@ func TestPreviewDateFmt(t *testing.T) {
 	// 与 BuildTarget 同样回退：整段非法时显示默认年月。
 	if got := previewDateFmt("///", "2024-03-15"); got != "2024-03" {
 		t.Errorf("previewDateFmt 非法格式 = %q, want 2024-03", got)
+	}
+}
+
+// 复制模式下归档副本必须保留原文件的时间：否则以后重新扫描归档目录时，
+// 这批照片会被当成“今天创建”的新文件，日期全错。
+func TestCopyFilePreservesTimes(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.jpg")
+	if err := os.WriteFile(src, []byte("hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2019, 5, 6, 7, 8, 9, 0, time.Local)
+	if err := os.Chtimes(src, old, old); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "b.jpg")
+	if err := copyFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := fi.ModTime().Sub(old); d > 2*time.Second || d < -2*time.Second {
+		t.Fatalf("目标修改时间 = %v, 期望接近 %v", fi.ModTime(), old)
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("复制内容不正确: %q, %v", data, err)
 	}
 }
