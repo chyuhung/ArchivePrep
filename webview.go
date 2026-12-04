@@ -911,7 +911,7 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	}()
 }
 
-// deleteDuplicatesWebview 删除重复照片（每组保留第一张）。
+// deleteDuplicatesWebview 把选中的重复照片移入回收站（每组保留第一张）。
 func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) string {
 	if wvState.running.Load() {
 		w.Eval("appendLog('整理进行中，暂不能删除重复项', 'warn')")
@@ -929,13 +929,15 @@ func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) string {
 		}
 	}
 	removed := map[string]bool{}
+	// 先筛出确实标记为重复的路径，再统一送进回收站：删错了还能从回收站还原。
+	candidates := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if !dupSet[p] {
-			continue
+		if dupSet[p] {
+			candidates = append(candidates, p)
 		}
-		if err := os.Remove(p); err == nil {
-			removed[p] = true
-		}
+	}
+	for _, p := range recycleFiles(candidates) {
+		removed[p] = true
 	}
 	var kept []PhotoItem
 	for _, it := range wvState.sortItems {

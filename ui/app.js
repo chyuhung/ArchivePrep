@@ -771,19 +771,19 @@ document.getElementById('btnDeleteDup').addEventListener('click', async function
     (dups.length ? dups : g.slice(1)).forEach(it => toDelete.push(it.path));
   });
   if (toDelete.length === 0) { alert('没有可删除的重复项。'); return; }
-  if (!confirm('将删除 ' + toDelete.length + ' 张重复照片（每组保留第一张），不可恢复。确认？')) return;
+  if (!confirm('将把 ' + toDelete.length + ' 张重复照片移入回收站（每组保留第一张），需要时可从回收站还原。确认？')) return;
   let done = [];
   try {
-    // Go 返回真正删掉的路径：删除失败的项（占用、只读）要留在灯箱里，
-    // 否则界面显示“已删除”，磁盘上其实还在。
+    // Go 返回真正移走的路径：失败的项（占用、只读、回收站不可用）要留在灯箱里，
+    // 否则界面显示“已移入回收站”，磁盘上其实还在。
     done = JSON.parse(await window.deleteDuplicates(JSON.stringify(toDelete)) || '[]') || [];
   } catch (e) {
     appendLog('删除重复项失败：' + (e && e.message ? e.message : e), 'error');
     return;
   }
-  appendLog('已删除 ' + done.length + ' 张重复照片', 'success');
+  appendLog('已把 ' + done.length + ' 张重复照片移入回收站', 'success');
   if (done.length < toDelete.length) {
-    appendLog((toDelete.length - done.length) + ' 张删除失败（可能被占用或只读），已保留在列表中', 'warn');
+    appendLog((toDelete.length - done.length) + ' 张未能移入回收站（可能被占用、只读或回收站不可用），已保留在列表中', 'warn');
   }
   photoItems = photoItems.filter(it => !done.includes(it.path));
   photoSelection = {};
