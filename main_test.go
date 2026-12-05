@@ -859,3 +859,42 @@ func TestSourcesJSParsesBack(t *testing.T) {
 		}
 	}
 }
+
+// 嵌套量词正则应被 validate 拒绝，避免灾难性回溯。
+func TestValidateRejectsDangerousRegex(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	base := Config{SrcPaths: []string{dir}, DstPath: out, Ratio: 1, Quality: 80, Workers: 1, EnableImage: true}
+	// 嵌套量词：(a+)+ 是经典的 ReDoS 模式
+	bad := base
+	bad.ExcludePatterns = []string{"/(a+)+/"}
+	if err := bad.validate(); err == nil {
+		t.Fatal("嵌套量词正则应被拒绝")
+	}
+	// 正常正则不应被拒绝
+	ok := base
+	ok.ExcludePatterns = []string{"/^cache_/"}
+	if err := ok.validate(); err != nil {
+		t.Fatalf("正常正则不应被拒绝: %v", err)
+	}
+}
+
+// 无效 VideoPreset 应被 validate 拒绝。
+func TestValidateVideoPreset(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	base := Config{SrcPaths: []string{dir}, DstPath: out, Ratio: 1, Quality: 80, Workers: 1, EnableImage: true}
+	// 无效 preset
+	bad := base
+	bad.VideoPreset = "ultrafast"
+	bad.EnableVideo = true
+	if err := bad.validate(); err != nil {
+		t.Fatalf("ultrafast 是有效 preset: %v", err)
+	}
+	invalid := base
+	invalid.VideoPreset = "invalid_preset"
+	invalid.EnableVideo = true
+	if err := invalid.validate(); err == nil {
+		t.Fatal("无效 preset 应被拒绝")
+	}
+}

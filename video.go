@@ -125,13 +125,28 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 
 			cmd2 := exec.CommandContext(ctx, tools.FFmpeg, retryArgs...)
 			hideConsole(cmd2)
+			stdout2, _ := cmd2.StdoutPipe()
 			var errBuf2 bytes.Buffer
 			cmd2.Stderr = &errBuf2
-			if err := cmd2.Run(); err == nil {
+			if err := cmd2.Start(); err != nil {
+				discardPartial(dstFile)
+				res.err = fmt.Errorf("ffmpeg 重试启动失败: %v", err)
+				return res
+			}
+			scan2 := bufio.NewScanner(stdout2)
+			scan2.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for scan2.Scan() {
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			if err := cmd2.Wait(); err == nil {
 				if dstInfo, err := os.Stat(dstFile); err == nil {
 					res.saved = srcInfo.Size() - dstInfo.Size()
 				}
-				copyMetadata(srcFile, dstFile, kindVideo)
+				if err := copyMetadata(srcFile, dstFile, kindVideo); err != nil {
+					reportWarn(rep, err.Error())
+				}
 				res.note = "音频已重新编码（源音频编码不被 MP4 容器支持）"
 				return res
 			}
@@ -147,7 +162,9 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 	if dstInfo, err := os.Stat(dstFile); err == nil {
 		res.saved = srcInfo.Size() - dstInfo.Size()
 	}
-	copyMetadata(srcFile, dstFile, kindVideo)
+	if err := copyMetadata(srcFile, dstFile, kindVideo); err != nil {
+		reportWarn(rep, err.Error())
+	}
 	return res
 }
 
@@ -200,7 +217,12 @@ func buildFFmpegArgs(cfg Config, src, dst string) []string {
 	if cfg.VideoAudioCopy {
 		args = append(args, "-c:a", "copy")
 	} else {
-		args = append(args, "-c:a", "aac", "-b:a", "128k")
+		args = append(args, "-c:a", "aac")
+		if br := cfg.AudioBitrate; br > 0 {
+			args = append(args, "-b:a", strconv.Itoa(br)+"k")
+		} else {
+			args = append(args, "-b:a", "128k")
+		}
 	}
 
 	return append(args, "-progress", "pipe:1", "-nostats", "-map_metadata", "0", "-movflags", "+faststart", dst)

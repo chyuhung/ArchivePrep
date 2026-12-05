@@ -279,9 +279,14 @@ document.addEventListener('drop', e => {
     return;
   }
   window.onDropFiles(paths);
-  // 整理模式的源也同步（拖入的是文件夹时）
+  // 整理模式的源也同步：拖入文件夹时取目录，拖入文件时取其所在目录。
   const dirs = paths.filter(p => !/\.[a-z0-9]{2,5}$/i.test(p));
-  if (dirs.length > 0) document.getElementById('sorterSrc').value = dirs[0];
+  if (dirs.length > 0) {
+    document.getElementById('sorterSrc').value = dirs[0];
+  } else if (paths.length > 0 && currentMode === 'sorter') {
+    // 拖入的是文件：取第一个文件所在目录作为整理源。
+    document.getElementById('sorterSrc').value = paths[0].replace(/\/[^\/]*$/, '');
+  }
 });
 
 // ===== 按钮绑定（压缩模式） =====
@@ -786,7 +791,11 @@ document.getElementById('btnDeleteDup').addEventListener('click', async function
     appendLog((toDelete.length - done.length) + ' 张未能移入回收站（可能被占用、只读或回收站不可用），已保留在列表中', 'warn');
   }
   photoItems = photoItems.filter(it => !done.includes(it.path));
-  photoSelection = {};
+  // 只清除已删除项的选择，保留其余勾选（用户可能已精心勾选了一批照片）。
+  done.forEach(p => { delete photoSelection[p]; });
+  // 保持当前页第一张仍可见，避免删除后跳到不存在的页。
+  const keepFirst = photoPage * pageSize;
+  photoPage = Math.floor(keepFirst / pageSize);
   renderPhotoGrid();
 });
 
@@ -930,8 +939,8 @@ function collectConfig() {
     enableAudio: audOn,
     enabledExts: enabledExts,
     customKind: customKind,
-    minSize: parseFloat(document.getElementById('minSize').value) * 1024 * 1024 || 0,
-    maxSize: parseFloat(document.getElementById('maxSize').value) * 1024 * 1024 || 0,
+    minSize: (() => { const v = parseFloat(document.getElementById('minSize').value); return isNaN(v) ? 0 : v * 1024 * 1024; })(),
+    maxSize: (() => { const v = parseFloat(document.getElementById('maxSize').value); return isNaN(v) ? 0 : v * 1024 * 1024; })(),
     // Go 侧字段是 time.Time：必须传 RFC3339 字符串或 null，传数字会直接反序列化失败。
     // 日期输入按本地时间解析；截止时间加一天以包含所选日期的整天。
     modifiedAfter: isoOrNull(document.getElementById('dateFrom').value, 0),

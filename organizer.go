@@ -67,6 +67,15 @@ func formatDateDir(t time.Time, pattern string) string {
 	})
 }
 
+// windowsReservedNames 是 Windows 不允许的文件/目录名（不区分大小写）。
+var windowsReservedNames = map[string]bool{
+	"con": true, "prn": true, "aux": true, "nul": true,
+	"com1": true, "com2": true, "com3": true, "com4": true,
+	"com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
+	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true,
+	"lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
 // dateDirSegments 把渲染结果按 / 与 \ 切成目录层级，并剔除空段、"."、".."
 // 和 Windows 非法字符：自定义格式不能把照片写到目标目录之外。
 func dateDirSegments(s string) []string {
@@ -87,6 +96,10 @@ func dateDirSegments(s string) []string {
 		seg = strings.TrimRight(strings.TrimSpace(seg), ".")
 		if seg == "" {
 			continue
+		}
+		// Windows 保留设备名（CON/PRN/AUX/NUL/COM1..9/LPT1..9）不能用作目录名。
+		if windowsReservedNames[strings.ToLower(seg)] {
+			seg = seg + "_"
 		}
 		out = append(out, seg)
 	}

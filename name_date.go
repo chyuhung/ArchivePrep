@@ -13,7 +13,7 @@ var filenameDatePatterns = []*regexp.Regexp{
 	// 2024-03-15 / 2024.03.15 / 2024_03_15 / 2024/03/15
 	regexp.MustCompile(`(\d{4})[-_./](\d{1,2})[-_./](\d{1,2})`),
 	// 20240315（8 位紧凑数字，前后不能是数字）
-	regexp.MustCompile(`(?:^|[^0-9])(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)`),
+	regexp.MustCompile(`(?:^|[^0-9])(\d{4})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)`),
 }
 
 // parseFilenameDate 从文件名解析日期；解析不出返回 nil。
@@ -31,6 +31,11 @@ func parseFilenameDate(name string) *time.Time {
 		}
 		year, err := strconv.Atoi(m[1])
 		if err != nil || year < 1000 || year > 9999 {
+			continue
+		}
+		// 8 位紧凑格式需额外校验年份范围（minValidYear），避免把 1980 年代前的
+		// 编号（如 19850101）当成有效拍摄日期。
+		if re == filenameDatePatterns[2] && year < minValidYear {
 			continue
 		}
 		month, err := strconv.Atoi(m[2])

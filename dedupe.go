@@ -75,6 +75,8 @@ func ComputeHashes(items []PhotoItem, progress func(done, total int)) int {
 }
 
 // GroupDuplicates 把重复照片按组聚合（整组返回，含保留原件），供界面展示。
+// 组内按路径排序用于稳定展示；"保留第一张"由 ComputeHashes 已写入 IsDuplicate 标志，
+// 调用方应依据该标志判断删除对象，而非依赖返回顺序。
 func GroupDuplicates(items []PhotoItem) [][]PhotoItem {
 	groups := map[string][]PhotoItem{}
 	for _, it := range items {

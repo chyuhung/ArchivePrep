@@ -58,8 +58,10 @@ func processRaw(ctx context.Context, srcFile, dstFile string, cfg Config, tools 
 			res.err = eerr
 			return res
 		}
-		copyMetadata(srcFile, dstFile, kindRaw)
-		// 节省量以“原始 RAW 大小”为基准，而非解码中间文件，避免高估。
+		if err := copyMetadata(srcFile, dstFile, kindRaw); err != nil {
+			reportWarn(rep, err.Error())
+		}
+		// 节省量以"原始 RAW 大小"为基准，而非解码中间文件，避免高估。
 		res.saved = savedBytes(origSize, dstFile)
 		res.raw = rawModeFull
 		res.note = "RAW 全解码（" + decoder + "）"
@@ -81,7 +83,9 @@ func processRaw(ctx context.Context, srcFile, dstFile string, cfg Config, tools 
 		res.err = eerr
 		return res
 	}
-	copyMetadata(srcFile, dstFile, kindRaw)
+	if err := copyMetadata(srcFile, dstFile, kindRaw); err != nil {
+		reportWarn(rep, err.Error())
+	}
 	res.saved = savedBytes(origSize, dstFile)
 	res.raw = rawModePreview
 	res.note = fmt.Sprintf("RAW 内嵌预览，分辨率可能较低（%v）", derr)
@@ -154,6 +158,7 @@ func extractEmbeddedJPEG(path string) ([]byte, error) {
 	}
 
 	// 需要全量数据：正则容器（CR3/RAF）或头部只给出了缩略图 / 被截断的候选。
+	// 限制读取量为 10MB：绝大多数 RAW 的内嵌预览在前 10MB 以内，避免大文件全量读入内存。
 	st, serr := os.Stat(path)
 	needFull := serr != nil || st.Size() > int64(len(head))
 	if !needFull {
@@ -163,7 +168,7 @@ func extractEmbeddedJPEG(path string) ([]byte, error) {
 		return nil, errors.New("未找到内嵌预览")
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := readLimitedFile(path, fullReadLimit)
 	if err != nil {
 		if headBest != nil {
 			return headBest, nil // 全读失败时至少给出头部找到的那张

@@ -460,8 +460,8 @@ func inWindowsDir(p string) bool {
 	if root == "" {
 		root = `C:\Windows`
 	}
-	absRoot, err1 := filepath.Abs(root)
-	absP, err2 := filepath.Abs(p)
+	absRoot, err1 := filepath.Abs(strings.ToLower(root))
+	absP, err2 := filepath.Abs(strings.ToLower(p))
 	if err1 != nil || err2 != nil {
 		return false
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/xuri/excelize/v2"
@@ -83,13 +84,7 @@ func WriteReport(results []MoveResult, dupGroups [][]PhotoItem, scannedTotal int
 	for k := range yearMonth {
 		keys = append(keys, k)
 	}
-	for i := 0; i < len(keys); i++ {
-		for j := i + 1; j < len(keys); j++ {
-			if keys[j] < keys[i] {
-				keys[i], keys[j] = keys[j], keys[i]
-			}
-		}
-	}
+	sort.Strings(keys)
 	for _, k := range keys {
 		set(fmt.Sprintf("A%d", r), k)
 		set(fmt.Sprintf("B%d", r), fmt.Sprintf("%d", yearMonth[k]))

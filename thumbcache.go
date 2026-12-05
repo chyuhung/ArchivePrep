@@ -23,6 +23,9 @@ const (
 	thumbCacheEntries   = 300 // 网格缩略图的 LRU 上限（base64 字符串）
 	previewCacheEntries = 10  // 大图预览更大，留几张够来回看
 	previewThreshold    = 400 // 超过这个边长就走高质量重采样（大图预览）
+
+	// thumbUndecodable 是无法解码图片的缓存标记，避免重复请求时反复尝试解码。
+	thumbUndecodable = "__undecodable__"
 )
 
 // ThumbCache 后台线程批量解码缩略图，输出 base64 JPEG data URL 供 HTML 渲染。
@@ -50,14 +53,19 @@ func NewThumbCache(size, maxEntries int) *ThumbCache {
 		maxEntries: maxEntries,
 		hq:         size >= previewThreshold,
 	}
-	go tc.worker()
+	// 多 worker 并行解码：缩略图解码是 I/O + CPU 密集，单 worker 串行
+	// 会导致大库首张缩略图等待前一张完成。2 个 worker 在不显著增加
+	// 内存的前提下将吞吐翻倍。
+	for i := 0; i < 2; i++ {
+		go tc.worker()
+	}
 	return tc
 }
 
 // Request 请求一张缩略图；已缓存或已在队列中则忽略。
 func (tc *ThumbCache) Request(path string) {
 	tc.mu.Lock()
-	if _, ok := tc.cache[path]; ok {
+	if v, ok := tc.cache[path]; ok && v != thumbUndecodable {
 		tc.mu.Unlock()
 		return
 	}
@@ -90,7 +98,12 @@ func (tc *ThumbCache) worker() {
 		}
 		tc.mu.Lock()
 		delete(tc.pending, path)
-		tc.cache[path] = url
+		// 无法解码的图片缓存 "error" 标记，避免重复请求时反复尝试解码。
+		if url == "" {
+			tc.cache[path] = thumbUndecodable
+		} else {
+			tc.cache[path] = url
+		}
 		tc.order = append(tc.order, path)
 		for len(tc.order) > tc.maxEntries {
 			old := tc.order[0]
@@ -101,11 +114,14 @@ func (tc *ThumbCache) worker() {
 	}
 }
 
-// Get 返回缩略图 data URL；未就绪返回空串。
+// Get 返回缩略图 data URL；未就绪或无法解码返回空串。
 func (tc *ThumbCache) Get(path string) string {
 	tc.mu.Lock()
 	url := tc.cache[path]
 	tc.mu.Unlock()
+	if url == thumbUndecodable {
+		return ""
+	}
 	return url
 }
 

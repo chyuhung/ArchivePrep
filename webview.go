@@ -758,7 +758,11 @@ func scanPhotosWebview(w webview.WebView, src string, recursive bool) string {
 		w.Eval("appendLog('扫描失败: " + jsEscape(err.Error()) + "', 'error')")
 		return "[]"
 	}
-	ComputeHashes(items, nil)
+	ComputeHashes(items, func(done, total int) {
+		if total > 0 {
+			w.Eval(fmt.Sprintf("setProgress(%d, '计算哈希 %d/%d')", done*100/total, done, total))
+		}
+	})
 	wvState.sortItems = items
 	if abs, err := filepath.Abs(src); err == nil {
 		wvState.srcRoot = filepath.Clean(abs)
@@ -824,18 +828,20 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	}
 
 	// 按路径匹配回 PhotoItem（保留哈希/重复标记），并过滤重复提交的路径。
+	// Windows 路径不区分大小写，用小写键查找。
 	byPath := map[string]PhotoItem{}
 	for _, it := range wvState.sortItems {
-		byPath[it.Path] = it
+		byPath[strings.ToLower(it.Path)] = it
 	}
 	var items []PhotoItem
 	seenPath := map[string]bool{}
 	for _, p := range cfg.Paths {
-		if seenPath[p] {
+		key := strings.ToLower(p)
+		if seenPath[key] {
 			continue
 		}
-		seenPath[p] = true
-		if it, ok := byPath[p]; ok {
+		seenPath[key] = true
+		if it, ok := byPath[key]; ok {
 			items = append(items, it)
 		}
 	}
@@ -906,7 +912,6 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 			}
 			wvState.sortItems = kept
 		}
-		wvState.running.Store(false)
 		finishOrganizeUI(w, moved, cfg.Copy)
 	}()
 }

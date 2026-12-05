@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -167,18 +168,7 @@ func (a *iShellItemArray) item(i int) *iShellItem {
 }
 
 func utf16PtrToString(p *uint16) string {
-	if p == nil {
-		return ""
-	}
-	var s []uint16
-	for i := 0; ; i++ {
-		v := *(*uint16)(unsafe.Pointer(uintptr(unsafe.Pointer(p)) + uintptr(i)*2))
-		if v == 0 {
-			break
-		}
-		s = append(s, v)
-	}
-	return syscall.UTF16ToString(s)
+	return windows.UTF16PtrToString(p)
 }
 
 type comDlgFilterSpec struct {

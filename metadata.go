@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 // copyMetadata 把源文件的人文属性尽量带到输出文件：
 //   - 文件系统时间（创建/修改/访问）
 //   - JPEG 输出的 EXIF（拍摄时间、GPS、机型等）
-func copyMetadata(src, dst string, kind mediaKind) {
+//
+// 返回错误以便调用方记录（时间戳复制失败会导致后续重扫日期错乱）。
+func copyMetadata(src, dst string, kind mediaKind) error {
 	ext := strings.ToLower(filepath.Ext(dst))
 	if ext == ".jpg" || ext == ".jpeg" {
 		if seg := sourceEXIF(src, kind); len(seg) > 0 {
@@ -21,7 +24,12 @@ func copyMetadata(src, dst string, kind mediaKind) {
 			_ = injectJPEGExifFile(dst, seg)
 		}
 	}
-	_ = copyFileTimes(src, dst)
+	// WebP 输出暂不支持 EXIF 注入（gowebp 库未暴露 EXIF chunk 写入接口），
+	// 此处仅复制文件时间；选择 WebP 输出时 EXIF 会丢失。
+	if err := copyFileTimes(src, dst); err != nil {
+		return fmt.Errorf("复制文件时间失败: %w", err)
+	}
+	return nil
 }
 
 // injectJPEGExifFile 把 seg 插入 JPEG 文件：流式重写，避免整文件读入内存。
@@ -90,6 +98,10 @@ func injectJPEGExifFile(dst string, seg []byte) error {
 // 头部 256KB 以内，足以覆盖绝大多数情况；仅在需要回退到全文件扫描时才全量读取。
 const exifReadLimit = 256 * 1024
 
+// fullReadLimit 是回退全文件扫描时的最大读取量。绝大多数 RAW 的内嵌预览
+// 在前 10MB 以内；超过此限制仍未找到时放弃，避免大文件全量读入内存。
+const fullReadLimit = 10 * 1024 * 1024
+
 // sourceEXIF 根据源类型提取一个完整的 EXIF APP1 段（含 FFE1 标记与长度），无则返回 nil。
 func sourceEXIF(src string, kind mediaKind) []byte {
 	// 先用限制读取量尝试提取，避免大文件全量读入内存。
@@ -112,7 +124,8 @@ func sourceEXIF(src string, kind mediaKind) []byte {
 	if kind != kindRaw {
 		return nil
 	}
-	data, err := os.ReadFile(src)
+	// 限制读取量：绝大多数 RAW 的内嵌预览在前 10MB 以内，避免大文件全量读入内存。
+	data, err := readLimitedFile(src, fullReadLimit)
 	if err != nil {
 		return nil
 	}
@@ -129,6 +142,21 @@ func sourceEXIF(src string, kind mediaKind) []byte {
 		}
 	}
 	return nil
+}
+
+// readLimitedFile 读取文件前 limit 字节（比 os.ReadFile 更安全，避免大文件全量读入）。
+func readLimitedFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf := make([]byte, limit)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return nil, err
+	}
+	return buf[:n], nil
 }
 
 // readFileHead 读取文件前 limit 字节；文件不足 limit 时返回全部内容。

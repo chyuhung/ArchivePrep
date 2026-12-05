@@ -157,6 +157,23 @@ func TestBuildFFmpegArgs(t *testing.T) {
 	}
 }
 
+// 视频压缩时音频码率应使用 cfg.AudioBitrate 而非硬编码 128k。
+func TestBuildFFmpegArgsUsesAudioBitrate(t *testing.T) {
+	cfg := Config{VideoCRF: 23, AudioBitrate: 256}
+	args := buildFFmpegArgs(cfg, "in.mp4", "out.mp4")
+	joined := strings.Join(args, "\n")
+	if !contains(joined, "-b:a\n256k") {
+		t.Errorf("视频音频码率应使用 AudioBitrate=256k，got:\n%s", joined)
+	}
+	// 未指定码率时回退到 128k
+	cfg2 := Config{VideoCRF: 23}
+	args2 := buildFFmpegArgs(cfg2, "in.mp4", "out.mp4")
+	joined2 := strings.Join(args2, "\n")
+	if !contains(joined2, "-b:a\n128k") {
+		t.Errorf("未指定码率应回退 128k，got:\n%s", joined2)
+	}
+}
+
 func TestAudioCopyUnsupported(t *testing.T) {
 	// 真实 ffmpeg 在不同版本/编码下的报错措辞，都应触发回退重编码。
 	unsupported := []string{

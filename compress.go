@@ -185,6 +185,46 @@ func (cfg Config) excludedByCompiled(path string) bool {
 // regexMatchTimeoutConst 是单次正则匹配的超时时间，防止恶意正则导致灾难性回溯。
 const regexMatchTimeoutConst = 100 * time.Millisecond
 
+// looksDangerous 静态检测正则是否可能导致灾难性回溯（ReDoS）。
+// 典型危险模式：嵌套量词，如 (a+)+、(a*)*、(a|aa)+。
+// 这类模式对特定输入会指数级展开，虽然 regexMatchSafe 有超时兜底，
+// 但提前拒绝能从源头减少 goroutine 泄漏。
+func looksDangerous(re *regexp.Regexp) bool {
+	src := re.String()
+	// 栈中每项记录对应括号内是否含量词。
+	// 当闭括号后紧跟量词、且括号内含量词时，判定为危险。
+	type frame struct {
+		hasQuantifier bool
+	}
+	var stack []frame
+	for i := 0; i < len(src); i++ {
+		switch src[i] {
+		case '(':
+			stack = append(stack, frame{})
+		case ')':
+			if len(stack) == 0 {
+				continue
+			}
+			f := &stack[len(stack)-1]
+			// 检查闭括号后是否紧跟量词
+			if i+1 < len(src) {
+				next := src[i+1]
+				if next == '+' || next == '*' || next == '?' {
+					if f.hasQuantifier {
+						return true // 嵌套量词：(a+)+
+					}
+				}
+			}
+			stack = stack[:len(stack)-1]
+		case '+', '*', '?':
+			if len(stack) > 0 {
+				stack[len(stack)-1].hasQuantifier = true
+			}
+		}
+	}
+	return false
+}
+
 // regexMatchSafe 在 goroutine 中执行正则匹配，超时则返回 false（防 ReDoS）。
 // 注意：select 的 done 分支必须接住值并直接返回——若先消费再在下方二次
 // `<-done`，会因 goroutine 只发送一次而永久阻塞（历史死锁 bug）。
@@ -333,6 +373,16 @@ func (c *Config) validate() error {
 	if c.VideoCRF < 0 || c.VideoCRF > 51 {
 		return fmt.Errorf("无效的视频质量 CRF %d（0 表示默认，范围 1-51）", c.VideoCRF)
 	}
+	if p := strings.TrimSpace(c.VideoPreset); p != "" {
+		validPresets := map[string]bool{
+			"ultrafast": true, "superfast": true, "veryfast": true, "faster": true,
+			"fast": true, "medium": true, "slow": true, "slower": true, "veryslow": true,
+			"placebo": true,
+		}
+		if !validPresets[strings.ToLower(p)] {
+			return fmt.Errorf("无效的视频预设 %q（可选：ultrafast~placebo）", c.VideoPreset)
+		}
+	}
 	if f := normalizeAudioFormat(c.AudioFormat); audioCodecs[f] == "" {
 		return fmt.Errorf("不支持的音频输出格式 %q（可用：%s）", c.AudioFormat, strings.Join(sortedExts(audioExts), " "))
 	}
@@ -383,6 +433,9 @@ func (c *Config) validate() error {
 			re, err := regexp.Compile("(?i)" + pat[1:len(pat)-1])
 			if err != nil {
 				return fmt.Errorf("无效的排除正则 %q：%v", pat, err)
+			}
+			if looksDangerous(re) {
+				return fmt.Errorf("排除正则 %q 可能导致灾难性回溯，请简化模式", pat)
 			}
 			c.compiledExcludes = append(c.compiledExcludes, compiledExclude{isRegex: true, re: re})
 			continue
@@ -851,10 +904,10 @@ func processFile(ctx context.Context, src, dst string, cfg Config, tools Tools, 
 	case kindRaw:
 		return processRaw(ctx, src, dst, cfg, tools, rep, fi)
 	}
-	return processImage(src, dst, cfg, fi)
+	return processImage(src, dst, cfg, rep, fi)
 }
 
-func processImage(srcFile, dstFile string, cfg Config, fi os.FileInfo) jobResult {
+func processImage(srcFile, dstFile string, cfg Config, rep Reporter, fi os.FileInfo) jobResult {
 	res := jobResult{src: srcFile, dst: dstFile}
 
 	if !cfg.Overwrite {
@@ -867,7 +920,9 @@ func processImage(srcFile, dstFile string, cfg Config, fi os.FileInfo) jobResult
 		res.err = err
 		return res
 	}
-	copyMetadata(srcFile, dstFile, kindImage)
+	if err := copyMetadata(srcFile, dstFile, kindImage); err != nil {
+		reportWarn(rep, err.Error())
+	}
 	if fi != nil {
 		res.saved = savedBytes(fi.Size(), dstFile)
 	}

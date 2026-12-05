@@ -135,7 +135,9 @@ func processAudio(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 	if dstInfo, err := os.Stat(dstFile); err == nil {
 		res.saved = srcInfo.Size() - dstInfo.Size()
 	}
-	copyMetadata(srcFile, dstFile, kindAudio)
+	if err := copyMetadata(srcFile, dstFile, kindAudio); err != nil {
+		reportWarn(rep, err.Error())
+	}
 	return res
 }
 
