@@ -44,10 +44,10 @@ func TestDateDirSegmentsSanitize(t *testing.T) {
 		{"2026/./10", []string{"2026", "10"}},
 		{"C:/2026", []string{"C-", "2026"}}, // 冒号是 Windows 非法字符
 		{"2026:10", []string{"2026-10"}},
-		{"10月.", []string{"10月"}}, // 目录名不能以点结尾
-		{"con", []string{"con_"}},     // Windows 保留设备名
-		{"NUL", []string{"NUL_"}},     // 保留名不区分大小写
-		{"COM1", []string{"COM1_"}},   // 保留名加后缀
+		{"10月.", []string{"10月"}},   // 目录名不能以点结尾
+		{"con", []string{"con_"}},   // Windows 保留设备名
+		{"NUL", []string{"NUL_"}},   // 保留名不区分大小写
+		{"COM1", []string{"COM1_"}}, // 保留名加后缀
 		{"", nil},
 	}
 	for _, c := range cases {

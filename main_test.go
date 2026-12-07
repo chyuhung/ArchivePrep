@@ -229,6 +229,8 @@ func TestConfigPassFilter(t *testing.T) {
 	small := mk("small.jpg", 100, base)
 	big := mk("big.JPG", 5000, base.Add(48*time.Hour))
 	note := mk("note.txt", 5000, base)
+	// 小视频：用来验证图片的区间不会误伤到视频（反之亦然）。
+	mkVideo := mk("clip.mp4", 5000, base)
 
 	tests := []struct {
 		name string
@@ -239,10 +241,14 @@ func TestConfigPassFilter(t *testing.T) {
 		{"type image on", Config{EnableImage: true}, small, true},
 		{"type image off", Config{}, small, false},
 		{"unknown ext", Config{EnableImage: true}, note, false},
-		{"min size pass", Config{EnableImage: true, MinSize: 50}, small, true},
-		{"min size fail", Config{EnableImage: true, MinSize: 200}, small, false},
-		{"max size pass", Config{EnableImage: true, MaxSize: 200}, small, true},
-		{"max size fail", Config{EnableImage: true, MaxSize: 200}, big, false},
+		{"image min pass", Config{EnableImage: true, ImageMinSize: 50}, small, true},
+		{"image min fail", Config{EnableImage: true, ImageMinSize: 200}, small, false},
+		{"image max pass", Config{EnableImage: true, ImageMaxSize: 200}, small, true},
+		{"image max fail", Config{EnableImage: true, ImageMaxSize: 200}, big, false},
+		// 大小限制按类型分开：图片的区间不能管到视频，反之亦然。
+		{"image range ignores video", Config{EnableVideo: true, ImageMinSize: 1 << 20, ImageMaxSize: 2 << 20}, mkVideo, true},
+		{"video range applies", Config{EnableVideo: true, VideoMaxSize: 1000}, mkVideo, false},
+		{"raw range vs image", Config{EnableImage: true, RawMaxSize: 1000}, small, true},
 		{"after pass", Config{EnableImage: true, ModifiedAfter: base.Add(-time.Hour)}, small, true},
 		{"after fail", Config{EnableImage: true, ModifiedAfter: base.Add(time.Hour)}, small, false},
 		{"before pass", Config{EnableImage: true, ModifiedBefore: base.Add(time.Hour)}, small, true},
@@ -896,5 +902,55 @@ func TestValidateVideoPreset(t *testing.T) {
 	invalid.EnableVideo = true
 	if err := invalid.validate(); err == nil {
 		t.Fatal("无效 preset 应被拒绝")
+	}
+}
+
+// 界面提交的是 camelCase 字段名，Go 结构体是 PascalCase：json 忽略大小写匹配。
+// 这条用例把四类大小的映射钉住，改名后不会静默丢配置。
+func TestConfigWirePerKindSizes(t *testing.T) {
+	js := `{"enableImage":true,` +
+		`"imageMinSize":1048576,"imageMaxSize":20971520,` +
+		`"rawMinSize":2,"rawMaxSize":3,` +
+		`"videoMinSize":4,"videoMaxSize":5,` +
+		`"audioMinSize":6,"audioMaxSize":7}`
+	var w configWire
+	if err := json.Unmarshal([]byte(js), &w); err != nil {
+		t.Fatal(err)
+	}
+	c := w.toConfig()
+	if c.ImageMinSize != 1<<20 || c.ImageMaxSize != 20<<20 {
+		t.Fatalf("图片大小 = %d..%d", c.ImageMinSize, c.ImageMaxSize)
+	}
+	if c.RawMinSize != 2 || c.RawMaxSize != 3 {
+		t.Fatalf("RAW 大小 = %d..%d", c.RawMinSize, c.RawMaxSize)
+	}
+	if c.VideoMinSize != 4 || c.VideoMaxSize != 5 {
+		t.Fatalf("视频大小 = %d..%d", c.VideoMinSize, c.VideoMaxSize)
+	}
+	if c.AudioMinSize != 6 || c.AudioMaxSize != 7 {
+		t.Fatalf("音频大小 = %d..%d", c.AudioMinSize, c.AudioMaxSize)
+	}
+}
+
+// 上下限填反或为负数时，报错要指明是哪个类型，别只说“文件大小”。
+func TestValidatePerKindSizeRange(t *testing.T) {
+	base := Config{
+		SrcPaths: []string{t.TempDir()}, DstPath: filepath.Join(t.TempDir(), "out"),
+		Ratio: 1, Quality: 80, Workers: 1, EnableImage: true,
+	}
+	bad := base
+	bad.ImageMinSize, bad.ImageMaxSize = 10, 5
+	if err := bad.validate(); err == nil || !strings.Contains(err.Error(), "图片") {
+		t.Fatalf("应报图片大小区间错误，实际 %v", err)
+	}
+	neg := base
+	neg.AudioMinSize = -1
+	if err := neg.validate(); err == nil || !strings.Contains(err.Error(), "音频") {
+		t.Fatalf("应报音频负数错误，实际 %v", err)
+	}
+	ok := base
+	ok.ImageMinSize, ok.ImageMaxSize = 5, 10
+	if err := ok.validate(); err != nil {
+		t.Fatalf("合法区间被拒: %v", err)
 	}
 }

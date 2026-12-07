@@ -239,17 +239,38 @@
             <div id="extGroups"></div>
           </div>
 
-          <div class="filter-grid">
-            <div class="filter-section">
-              <h3 class="group-title">文件大小</h3>
-              <div class="unit-row">
-                <input type="number" id="minSize" class="num-input" value="0" min="0" step="0.1"><span class="unit">MB</span>
+          <div class="filter-section filter-size">
+            <h3 class="group-title">文件大小（按类型分别限制）</h3>
+            <div class="size-grid">
+              <div class="size-row" data-kind="image">
+                <span class="size-kind">图片</span>
+                <input type="number" id="imgMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="图片最小文件大小"><span class="unit">MB</span>
                 <span class="unit-sep">至</span>
-                <input type="number" id="maxSize" class="num-input" value="0" min="0" step="0.1"><span class="unit">MB</span>
-                <span class="hint">（0 为不限）</span>
+                <input type="number" id="imgMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="图片最大文件大小"><span class="unit">MB</span>
+              </div>
+              <div class="size-row" data-kind="raw">
+                <span class="size-kind">RAW</span>
+                <input type="number" id="rawMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="RAW 最小文件大小"><span class="unit">MB</span>
+                <span class="unit-sep">至</span>
+                <input type="number" id="rawMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="RAW 最大文件大小"><span class="unit">MB</span>
+              </div>
+              <div class="size-row" data-kind="video">
+                <span class="size-kind">视频</span>
+                <input type="number" id="vidMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="视频最小文件大小"><span class="unit">MB</span>
+                <span class="unit-sep">至</span>
+                <input type="number" id="vidMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="视频最大文件大小"><span class="unit">MB</span>
+              </div>
+              <div class="size-row" data-kind="audio">
+                <span class="size-kind">音频</span>
+                <input type="number" id="audMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="音频最小文件大小"><span class="unit">MB</span>
+                <span class="unit-sep">至</span>
+                <input type="number" id="audMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="音频最大文件大小"><span class="unit">MB</span>
               </div>
             </div>
+            <p class="group-hint">0 表示不限；每个类型只受自己那一行约束。</p>
+          </div>
 
+          <div class="filter-grid">
             <div class="filter-section">
               <h3 class="group-title">修改日期</h3>
               <div class="unit-row">

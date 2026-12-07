@@ -52,8 +52,17 @@ type Config struct {
 	CustomExtKind map[string]mediaKind
 
 	// 过滤条件（选择性压缩）
-	MinSize        int64     // 最小文件大小（字节），0 表示不限
-	MaxSize        int64     // 最大文件大小（字节），0 表示不限
+	// 文件大小按媒体类型分别设置（字节，0 表示不限）：图片/RAW/视频/音频各自区间，
+	// 避免出现“这个大小限制到底卡谁”的歧义。
+	ImageMinSize int64
+	ImageMaxSize int64
+	RawMinSize   int64
+	RawMaxSize   int64
+	VideoMinSize int64
+	VideoMaxSize int64
+	AudioMinSize int64
+	AudioMaxSize int64
+
 	ModifiedAfter  time.Time // 修改时间不早于该时刻（含），零值表示不限
 	ModifiedBefore time.Time // 修改时间早于该时刻（不含，即上界），零值表示不限
 	NamePattern    string    // 文件名通配（不区分大小写，匹配文件名），空表示不限
@@ -107,6 +116,22 @@ func (cfg Config) typeEnabled(k mediaKind) bool {
 		return cfg.EnableAudio
 	}
 	return false
+}
+
+// sizeRange 返回某媒体类型的文件大小上下限（字节，0 表示不限）。
+// 未知类型不设限：类型筛选已经在 extAllowed 里拦掉了。
+func (cfg Config) sizeRange(k mediaKind) (min, max int64) {
+	switch k {
+	case kindImage:
+		return cfg.ImageMinSize, cfg.ImageMaxSize
+	case kindRaw:
+		return cfg.RawMinSize, cfg.RawMaxSize
+	case kindVideo:
+		return cfg.VideoMinSize, cfg.VideoMaxSize
+	case kindAudio:
+		return cfg.AudioMinSize, cfg.AudioMaxSize
+	}
+	return 0, 0
 }
 
 // kindOfPath 判定文件所属媒体类型，优先使用自定义扩展名映射。
@@ -262,10 +287,8 @@ func (cfg Config) passFilter(path string, fi os.FileInfo) bool {
 		return false
 	}
 	sz := fi.Size()
-	if cfg.MinSize > 0 && sz < cfg.MinSize {
-		return false
-	}
-	if cfg.MaxSize > 0 && sz > cfg.MaxSize {
+	// 大小限制按文件所属类型取对应的区间：图片的“小于 1MB 跳过”不该影响视频。
+	if lo, hi := cfg.sizeRange(cfg.kindOfPath(path)); (lo > 0 && sz < lo) || (hi > 0 && sz > hi) {
 		return false
 	}
 	mt := fi.ModTime()
@@ -402,11 +425,15 @@ func (c *Config) validate() error {
 	if c.AudioBitrate < 0 {
 		return errors.New("音频码率不能为负数")
 	}
-	if c.MinSize < 0 || c.MaxSize < 0 {
-		return errors.New("无效的文件大小范围（不能为负数）")
-	}
-	if c.MaxSize > 0 && c.MinSize > c.MaxSize {
-		return errors.New("最小文件大小不能大于最大文件大小")
+	// 四类文件大小的上下限各自校验：负数或下限大于上限都要在开跑前拦住。
+	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
+		lo, hi := c.sizeRange(k)
+		if lo < 0 || hi < 0 {
+			return fmt.Errorf("%s的文件大小不能为负数", k)
+		}
+		if hi > 0 && lo > hi {
+			return fmt.Errorf("%s的最小文件大小不能大于最大文件大小", k)
+		}
 	}
 	if !c.ModifiedAfter.IsZero() && !c.ModifiedBefore.IsZero() && !c.ModifiedAfter.Before(c.ModifiedBefore) {
 		return errors.New("起始日期不能晚于结束日期")

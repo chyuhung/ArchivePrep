@@ -67,3 +67,34 @@ func TestDeleteDuplicatesMovesToRecycleBin(t *testing.T) {
 		t.Fatal("回收站里没有这条记录")
 	}
 }
+
+// settings.ini 的四个类型大小键必须各自落到对应的输入框，且 id 不重复。
+func TestSizeFilterInputID(t *testing.T) {
+	want := map[string]string{
+		"filter_image_min_mb": "imgMinSize",
+		"filter_image_max_mb": "imgMaxSize",
+		"filter_raw_min_mb":   "rawMinSize",
+		"filter_raw_max_mb":   "rawMaxSize",
+		"filter_video_min_mb": "vidMinSize",
+		"filter_video_max_mb": "vidMaxSize",
+		"filter_audio_min_mb": "audMinSize",
+		"filter_audio_max_mb": "audMaxSize",
+	}
+	seen := map[string]bool{}
+	for key, id := range want {
+		got, ok := sizeFilterInputID(key)
+		if !ok || got != id {
+			t.Fatalf("%s → %q, want %q", key, got, id)
+		}
+		if seen[id] {
+			t.Fatalf("输入框 id 重复：%s", id)
+		}
+		seen[id] = true
+	}
+	// 旧版全局键走 applySettings 里的迁移分支，不算分类键。
+	for _, key := range []string{"filter_min_mb", "filter_max_mb", "filter_name"} {
+		if _, ok := sizeFilterInputID(key); ok {
+			t.Fatalf("%s 不该命中分类大小键", key)
+		}
+	}
+}

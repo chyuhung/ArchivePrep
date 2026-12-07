@@ -181,6 +181,15 @@ window.refreshContext = function() {
     const g = document.getElementById('ext_group_' + kind);
     if (g) g.classList.toggle('disabled', !ffmpegOk);
   });
+  // 文件大小四行跟着类型勾选走：没勾选的类型填了也不会被处理，直接禁掉更直观。
+  document.querySelectorAll('.size-row').forEach(row => {
+    const kind = row.dataset.kind;
+    const g = document.getElementById('ext_group_' + kind);
+    const picked = !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
+    const usable = picked && (kind === 'image' || kind === 'raw' || ffmpegOk);
+    row.classList.toggle('disabled', !usable);
+    row.querySelectorAll('input').forEach(inp => { inp.disabled = !usable; });
+  });
   // ffmpeg 状态变化会影响“本次”摘要里说的内容，顺手同步一次。
   if (window.updateParamSummary) window.updateParamSummary();
 };
@@ -335,6 +344,8 @@ document.getElementById('btnStart').addEventListener('click', () => {
     return;
   }
   const cfg = collectConfig();
+  const sizeErr = sizeRangeError(cfg);
+  if (sizeErr) { alert(sizeErr); return; }
   window.startWithConfig(JSON.stringify(cfg));
 });
 
@@ -882,6 +893,27 @@ function isoOrNull(value, offsetMs) {
   return new Date(d.getTime() + (offsetMs || 0)).toISOString();
 }
 
+// MB 输入 → 字节；空、非法、非正数一律按 0（不限）处理。
+function mbToBytes(id) {
+  const v = parseFloat(document.getElementById(id).value);
+  if (isNaN(v) || v <= 0) return 0;
+  return Math.round(v * 1024 * 1024);
+}
+
+// 大小上下限按类型各自校验：填反了在前端就提示，不等到 Go 侧再弹错。
+function sizeRangeError(cfg) {
+  const rows = [
+    ['图片', cfg.imageMinSize, cfg.imageMaxSize],
+    ['RAW', cfg.rawMinSize, cfg.rawMaxSize],
+    ['视频', cfg.videoMinSize, cfg.videoMaxSize],
+    ['音频', cfg.audioMinSize, cfg.audioMaxSize],
+  ];
+  for (const [name, lo, hi] of rows) {
+    if (hi > 0 && lo > hi) return name + '的最小文件大小不能大于最大文件大小';
+  }
+  return '';
+}
+
 function collectConfig() {
   const enabledExts = {};
   const customKind = {};
@@ -939,8 +971,14 @@ function collectConfig() {
     enableAudio: audOn,
     enabledExts: enabledExts,
     customKind: customKind,
-    minSize: (() => { const v = parseFloat(document.getElementById('minSize').value); return isNaN(v) ? 0 : v * 1024 * 1024; })(),
-    maxSize: (() => { const v = parseFloat(document.getElementById('maxSize').value); return isNaN(v) ? 0 : v * 1024 * 1024; })(),
+    imageMinSize: mbToBytes('imgMinSize'),
+    imageMaxSize: mbToBytes('imgMaxSize'),
+    rawMinSize: mbToBytes('rawMinSize'),
+    rawMaxSize: mbToBytes('rawMaxSize'),
+    videoMinSize: mbToBytes('vidMinSize'),
+    videoMaxSize: mbToBytes('vidMaxSize'),
+    audioMinSize: mbToBytes('audMinSize'),
+    audioMaxSize: mbToBytes('audMaxSize'),
     // Go 侧字段是 time.Time：必须传 RFC3339 字符串或 null，传数字会直接反序列化失败。
     // 日期输入按本地时间解析；截止时间加一天以包含所选日期的整天。
     modifiedAfter: isoOrNull(document.getElementById('dateFrom').value, 0),
@@ -977,8 +1015,11 @@ window.buildSettingsIni = function() {
   kv('audio_copy', checked('chkAudioCopy'));
   kv('exclude_archive', checked('chkExcludeArchive'));
   kv('exclude_cache', checked('chkExcludeCache'));
-  kv('filter_min_mb', document.getElementById('minSize').value || '0');
-  kv('filter_max_mb', document.getElementById('maxSize').value || '0');
+  // 文件大小按类型各存一组；旧版的 filter_min_mb / filter_max_mb 只读不写（见 Go 侧迁移）。
+  [['image', 'img'], ['raw', 'raw'], ['video', 'vid'], ['audio', 'aud']].forEach(([kind, prefix]) => {
+    kv('filter_' + kind + '_min_mb', document.getElementById(prefix + 'MinSize').value || '0');
+    kv('filter_' + kind + '_max_mb', document.getElementById(prefix + 'MaxSize').value || '0');
+  });
   kv('filter_name', document.getElementById('namePattern').value);
   kv('filter_date_from', document.getElementById('dateFrom').value);
   kv('filter_date_to', document.getElementById('dateTo').value);

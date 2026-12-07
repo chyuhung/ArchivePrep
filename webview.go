@@ -379,11 +379,50 @@ func setSliderVal(w webview.WebView, id, valId, val, label string) {
 	}
 }
 
+// sizeFilterInputID 把 settings.ini 里“按类型的大小过滤”键映射到界面输入框 id。
+func sizeFilterInputID(key string) (string, bool) {
+	switch key {
+	case "filter_image_min_mb":
+		return "imgMinSize", true
+	case "filter_image_max_mb":
+		return "imgMaxSize", true
+	case "filter_raw_min_mb":
+		return "rawMinSize", true
+	case "filter_raw_max_mb":
+		return "rawMaxSize", true
+	case "filter_video_min_mb":
+		return "vidMinSize", true
+	case "filter_video_max_mb":
+		return "vidMaxSize", true
+	case "filter_audio_min_mb":
+		return "audMinSize", true
+	case "filter_audio_max_mb":
+		return "audMaxSize", true
+	}
+	return "", false
+}
+
 // applySettings 把 settings.ini 的全部键恢复到界面（键与前端一一对应）。
 func applySettings(w webview.WebView, data string) {
 	for _, line := range strings.Split(data, "\n") {
 		key, val, ok := splitIniLine(line)
 		if !ok || key == "" || strings.HasPrefix(key, "#") {
+			continue
+		}
+		// 文件大小按类型各一组；旧版只有一个全局 filter_min_mb / filter_max_mb，
+		// 读到时平移到四类，升级后原有设置不会突然失效。
+		if id, ok := sizeFilterInputID(key); ok {
+			w.Eval(fmt.Sprintf("var e=document.getElementById(%s); if(e) e.value=%s;", jsStr(id), jsStr(strings.TrimSpace(val))))
+			continue
+		}
+		if key == "filter_min_mb" || key == "filter_max_mb" {
+			suffix := "MinSize"
+			if key == "filter_max_mb" {
+				suffix = "MaxSize"
+			}
+			for _, prefix := range []string{"img", "raw", "vid", "aud"} {
+				w.Eval(fmt.Sprintf("var e=document.getElementById(%s); if(e) e.value=%s;", jsStr(prefix+suffix), jsStr(strings.TrimSpace(val))))
+			}
 			continue
 		}
 		switch key {
@@ -413,10 +452,6 @@ func applySettings(w webview.WebView, data string) {
 			w.Eval(fmt.Sprintf("document.getElementById('chkExcludeArchive').checked = %s == '1';", val))
 		case "exclude_cache":
 			w.Eval(fmt.Sprintf("document.getElementById('chkExcludeCache').checked = %s == '1';", val))
-		case "filter_min_mb":
-			w.Eval(fmt.Sprintf("document.getElementById('minSize').value = '%s';", jsEscape(val)))
-		case "filter_max_mb":
-			w.Eval(fmt.Sprintf("document.getElementById('maxSize').value = '%s';", jsEscape(val)))
 		case "filter_name":
 			w.Eval(fmt.Sprintf("document.getElementById('namePattern').value = '%s';", jsEscape(val)))
 		case "filter_date_from":

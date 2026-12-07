@@ -812,6 +812,34 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .filter-grid .filter-section:nth-child(odd) { padding-right: 24px; border-right: 1px solid var(--rule); }
 .filter-grid .filter-section:nth-child(even) { padding-left: 24px; }
 .filter-grid .filter-section:nth-last-child(-n+2) { border-bottom: none; }
+/* 三项时最后一项（排除规则）横跨两列，避免右下角空一格 */
+.filter-grid .filter-section:last-child {
+  grid-column: 1 / -1;
+  border-right: none;
+  border-bottom: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* 文件大小：四类各一行，未勾选的类型整行置灰 */
+.size-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 24px;
+  max-width: 660px;
+  margin-bottom: 6px;
+}
+.size-row { display: flex; align-items: center; gap: 6px; }
+/* 数字框在 flex 行里默认会被压缩，锁住宽度，避免只剩一个数字宽 */
+.size-row .num-input { flex: 0 0 62px; }
+.size-row.disabled { opacity: 0.4; cursor: not-allowed; }
+.size-kind {
+  width: 30px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--dim);
+}
 
 /* ===== 媒体类型 ===== */
 .ext-group { margin-bottom: 10px; }
@@ -994,6 +1022,7 @@ body.drag-over .source-panel {
   .brand-sub { display: none; }
   .slider-row label { font-size: 11px; }
   .params-grid, .filter-grid { grid-template-columns: 1fr; }
+  .size-grid { grid-template-columns: 1fr; }
   .params-col:first-child { padding-right: 0; }
   .params-col:last-child { border-left: none; padding-left: 0; border-top: 1px solid var(--rule); padding-top: 14px; }
   .filter-grid .filter-section:nth-child(odd) { padding-right: 0; border-right: none; }
