@@ -189,6 +189,8 @@ input, select, textarea { font-family: inherit; color: inherit; }
 }
 .source-panel::before { bottom: 9px; }
 .src-grid { display: flex; flex-direction: column; gap: 2px; }
+/* 两种模式各有自己的源与输出：整理模式下压缩登记条整块收起，不占位、不灰显。 */
+#app[data-mode="sorter"] #compressPanel { display: none; }
 .panel-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .panel-row.only-compress { transition: opacity 0.15s; }
 /* 非压缩模式：压缩源与压缩专用选项置灰，并且真正 disabled（不可聚焦、不可点击） */
@@ -263,9 +265,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .date-input { width: 118px; font-family: var(--font-mono); font-size: 11px; padding-right: 2px; }
 .text-input { flex: 1; }
 
-/* 日期目录格式：填占位符，右边跟一个实时的落盘示例 */
+/* 归档目录模板：填占位符，右边跟一个实时的落盘示例 */
 .fmt-input {
-  width: 132px;
+  width: 140px;
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0;
@@ -279,7 +281,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 190px;
+  max-width: 300px;
 }
 /* 格式里没有任何占位符：所有照片会挤进同一层，标红提示 */
 .fmt-preview.bad { color: var(--stamp); }
@@ -293,6 +295,47 @@ input, select, textarea { font-family: inherit; color: inherit; }
   border-top: 1px solid var(--rule);
   padding-top: 7px;
   margin-left: 0;
+}
+
+/* 说明小字：贴在登记条、参数组、筛选块下方，一句一条 */
+.form-hint {
+  margin: 3px 0 0 calc(var(--gutter) + 2px);
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--hint);
+  max-width: 100%;
+}
+.inline-hint {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--hint);
+}
+.params-grid .inline-hint { margin: -6px 0 10px; }
+.filter-section .inline-hint { margin-top: 6px; }
+/* 输出目录被「输出到源文件夹」接管时的标记 */
+.field-flag {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  color: var(--stamp);
+  border: 1px solid var(--stamp);
+  padding: 0 4px;
+}
+.path-input:disabled { opacity: 0.42; cursor: not-allowed; }
+.hint-warn { color: var(--stamp); }
+
+/* 整理方式：移动 / 复制，二选一，避免把“复制（否则移动）”读反 */
+.radio-group { display: inline-flex; align-items: center; gap: 16px; }
+.checkbox input[type="radio"] { border-radius: 50%; }
+.checkbox input[type="radio"]:checked::after {
+  left: 3px; top: 3px;
+  width: 4px; height: 4px;
+  border: none;
+  border-radius: 50%;
+  background: var(--paper);
+  transform: none;
 }
 
 /* 自定义方框：勾选即填墨，不用红 */
@@ -394,17 +437,27 @@ input, select, textarea { font-family: inherit; color: inherit; }
 /* ===== 整理：工具条 ===== */
 .sorter-toolbar { position: relative; flex-shrink: 0; }
 .sorter-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 第二行（整理输出）与第一行留一点缝，避免两条登记线粘在一起 */
+.sorter-head-dst { margin-top: 2px; }
 .sorter-src { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; }
-.sorter-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.sorter-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+/* 选择类操作只作用于灯箱，弱化成文字按钮并与「扫描照片」拉开距离 */
+.sorter-actions .select-cluster { gap: 2px; }
 .sorter-options {
   display: flex; align-items: center; flex-wrap: wrap;
-  gap: 2px 18px;
+  gap: 4px 22px;
   padding-left: var(--gutter);
   margin-top: 7px;
   padding-top: 7px;
   border-top: 1px solid var(--rule);
 }
+/* 选项分三簇：扫描范围 / 处理方式 / 归档目录。靠间距分组，不画额外的线。 */
+.opt-cluster { display: inline-flex; align-items: center; gap: 16px; }
+/* 目录模板靠右，与前两簇拉开距离，读的时候不会连成一串 */
+.sorter-options .date-fmt-group { margin-left: auto; }
 .combo-label { font-size: 11.5px; color: var(--dim); margin-left: 4px; }
+/* 日期目录三件套（标签 + 输入 + 预览）整体换行，避免窄窗口把标签和输入拆到两行 */
+.date-fmt-group { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
 
 /* ===== 灯箱：接触印样（全场唯一越过登记边的元素） ===== */
 .table-wrap {
@@ -682,11 +735,14 @@ input, select, textarea { font-family: inherit; color: inherit; }
 }
 .tab-content { flex: 1; overflow-y: auto; padding: 12px 0 8px; display: none; }
 .tab-content.active { display: flex; flex-direction: column; }
-.params-grid { flex: 1; }
+/* 参数网格按内容高度收口，不再拉伸到页底——否则「原始信息」会被推到
+   一大段空白之后，用户要跨过空气才知道还有设置。 */
+.params-grid { flex: none; }
 
-/* 表单底部的一行"本次"：把这次要执行的参数写成一句话 */
+/* 表单底部的一行"本次"：把这次要执行的参数写成一句话。
+   margin-top:auto 让它落在纸张下沿，短参数页不会在上半截收尾、下半截全空。 */
 .tab-summary {
-  margin-top: 12px;
+  margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--rule);
   font-size: 11px;
@@ -708,27 +764,56 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .filter-section:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
 .param-group.disabled { opacity: 0.4; pointer-events: none; }
 
+/* 组标题是页面里唯一的章节级文字：13px + 前置墨条，比说明字大 2.5px。
+   次要分组用 .minor 降级，避免所有标题看起来一样重。 */
 .group-title {
-  display: flex; align-items: center; gap: 10px;
-  font-size: 12px; font-weight: 600;
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 600;
   color: var(--ink);
-  margin-bottom: 5px;
+  margin-bottom: 6px;
   letter-spacing: 0.02em;
 }
+.group-title::before {
+  content: ""; flex-shrink: 0;
+  width: 3px; height: 12px; background: var(--ink);
+}
 .group-title::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
-.group-hint {
-  font-size: 11px;
+.group-title.minor { font-size: 12px; font-weight: 500; color: var(--dim); }
+.group-title.minor::before { background: var(--rule-2); height: 10px; }
+/* 依赖小标：贴在组标题后面，替代"本组需要 ffmpeg"这类重复说明 */
+.tag-tool {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px; line-height: 14px; letter-spacing: 0.06em;
   color: var(--hint);
-  line-height: 1.75;
-  margin-bottom: 9px;
-  max-width: 74ch;
+  border: 1px solid var(--rule-2);
+  padding: 0 4px;
+  text-transform: lowercase;
+}
+.group-hint {
+  font-size: 10.5px;
+  color: var(--hint);
+  line-height: 1.6;
+  margin-bottom: 10px;
+  max-width: 68ch;
 }
 .checkbox-row { display: flex; flex-wrap: wrap; gap: 2px 20px; }
+.checkbox.disabled { opacity: 0.4; cursor: not-allowed; }
+.checkbox.disabled input { cursor: not-allowed; }
 
-.params-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
+.params-grid { display: grid; grid-template-columns: 1.12fr 1fr; align-items: stretch; }
 .params-col { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .params-col:first-child { padding-right: 24px; }
 .params-col:last-child { padding-left: 24px; border-left: 1px solid var(--rule); }
+
+/* 原始信息：对所有媒体类型生效，横跨两栏放在参数区下方 */
+.meta-group {
+  margin: 4px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: none;
+}
+.meta-group .meta-checks { gap: 4px 26px; }
 
 /* ===== 滑块：一条被填满的标尺 ===== */
 .slider-row { display: flex; align-items: center; gap: 12px; margin-bottom: 11px; }
@@ -847,9 +932,10 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .ext-group.disabled .ext-boxes,
 .ext-group.disabled .ext-custom { opacity: 0.4; pointer-events: none; }
 .ext-group.disabled .ext-group-title { opacity: 0.5; }
+/* 扩展名子组是"次标题"：比章节标题小一号，但必须重于下面的扩展名条目 */
 .ext-group-title {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 11.5px; font-weight: 600;
+  font-size: 12px; font-weight: 600;
   color: var(--ink);
   cursor: pointer;
   padding: 2px 0;
@@ -869,6 +955,8 @@ input, select, textarea { font-family: inherit; color: inherit; }
   gap: 1px 16px;
   padding-left: 15px;
 }
+/* 扩展名条目比子组标题低一档：11.5px + 次要色 */
+.ext-box { font-size: 11.5px; color: var(--dim); }
 .ext-box {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 11px;
@@ -880,10 +968,10 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .ext-box:hover { color: var(--ink); }
 .ext-box:has(input:checked) { color: var(--ink); }
 .ext-box:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
-.ext-custom { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-left: 15px; }
+.ext-custom { display: flex; align-items: center; gap: 8px; margin-top: 3px; padding-left: 15px; }
 .ext-custom label { font-size: 11px; color: var(--hint); }
 .ext-custom input {
-  height: 22px; width: 172px;
+  height: 22px; width: 196px;
   border: none; border-bottom: 1px solid var(--rule-2);
   background: transparent; outline: none;
   font-size: 11px; color: var(--ink);
@@ -920,14 +1008,16 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .tool-status.optional { border-color: var(--rule); }
 .tool-redetect { margin-top: 12px; }
 
+/* 下载链接是"顺带"的出口，不该用印章红抢主操作的注意力 */
 .link-row { display: flex; gap: 18px; margin-top: 12px; font-size: 11px; flex-wrap: wrap; }
 .link-row a {
-  color: var(--stamp);
+  color: var(--dim);
   text-decoration: underline;
+  text-decoration-color: var(--rule-2);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
-.link-row a:hover { color: var(--stamp-deep); background: var(--stamp-wash); }
+.link-row a:hover { color: var(--stamp); text-decoration-color: var(--stamp); }
 
 /* ===== 底部：标尺、记录、盖章 ===== */
 .bottom-section {
@@ -1011,7 +1101,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .table-wrap ::-webkit-scrollbar-thumb:hover { background: #4a5248; }
 
 /* ===== 拖入：整条登记线变成印章 ===== */
-body.drag-over .source-panel {
+/* 两种模式各有一条登记区，各自可见时给出高亮。 */
+body.drag-over .source-panel,
+body.drag-over .sorter-toolbar {
   background: var(--stamp-wash);
   box-shadow: inset 0 0 0 1px var(--stamp);
 }

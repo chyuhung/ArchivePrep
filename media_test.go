@@ -529,7 +529,8 @@ func TestCompressImagePreservesMetadata(t *testing.T) {
 	}
 
 	dst := filepath.Join(dir, "out")
-	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80, Workers: 1, EnableImage: true}
+	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80, Workers: 1, EnableImage: true,
+		KeepShootInfo: true, KeepFileTimes: true}
 	if err := cfg.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -943,5 +944,41 @@ func TestCompressOrientationEndToEnd(t *testing.T) {
 	r, g, bl, _ := got.At(h-1, 0).RGBA()
 	if r < 0xC000 || g > 0x4000 || bl > 0x4000 {
 		t.Fatalf("右上角颜色 = (%d,%d,%d)，期望红", r>>8, g>>8, bl>>8)
+	}
+}
+
+// 元数据开关要真的影响 ffmpeg：开着搬运源元数据，关掉明确清空。
+func TestMapMetadataArgs(t *testing.T) {
+	hasPair := func(args []string, a, b string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == a && args[i+1] == b {
+				return true
+			}
+		}
+		return false
+	}
+
+	on := buildFFmpegArgs(Config{KeepShootInfo: true}, "in.mp4", "out.mp4")
+	if !hasPair(on, "-map_metadata", "0") {
+		t.Fatalf("开启保留时缺少 -map_metadata 0: %v", on)
+	}
+	off := buildFFmpegArgs(Config{}, "in.mp4", "out.mp4")
+	if !hasPair(off, "-map_metadata", "-1") {
+		t.Fatalf("关闭保留时应清空元数据: %v", off)
+	}
+
+	audioOn, err := buildAudioArgs(Config{AudioFormat: "mp3", KeepShootInfo: true}, "a.wav", "b.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPair(audioOn, "-map_metadata", "0") {
+		t.Fatalf("音频缺少 -map_metadata 0: %v", audioOn)
+	}
+	audioOff, err := buildAudioArgs(Config{AudioFormat: "mp3"}, "a.wav", "b.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPair(audioOff, "-map_metadata", "-1") {
+		t.Fatalf("音频关闭保留时应清空元数据: %v", audioOff)
 	}
 }

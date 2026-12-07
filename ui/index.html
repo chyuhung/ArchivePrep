@@ -46,10 +46,10 @@
   <main class="content-wrap">
   <div class="content-inner">
 
-    <!-- ===== 登记条：源 / 输出 / 规则 ===== -->
-    <section class="source-panel" aria-label="源与输出">
+    <!-- ===== 压缩登记条：压缩源 / 压缩输出 / 规则（整理模式下整块隐藏） ===== -->
+    <section class="source-panel only-compress" id="compressPanel" aria-label="压缩源与输出">
       <div class="src-grid">
-        <div class="panel-row only-compress">
+        <div class="panel-row">
           <label class="field-label" for="srcPath">压缩源</label>
           <div class="path-row">
             <input type="text" id="srcPath" class="path-input" placeholder="选择目录或文件…" readonly>
@@ -59,17 +59,18 @@
           </div>
         </div>
         <div class="panel-row">
-          <label class="field-label" for="dstPath">输出目录</label>
+          <label class="field-label" for="compressDst">压缩输出</label>
           <div class="path-row">
-            <input type="text" id="dstPath" class="path-input" placeholder="归档与压缩结果写到这里…" readonly>
-            <button class="btn btn-sm" id="btnBrowseDst" title="选择输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <input type="text" id="compressDst" class="path-input" placeholder="压缩结果写到这里…" readonly>
+            <button class="btn btn-sm" id="btnBrowseCompressDst" title="选择压缩输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <span class="field-flag" id="dstMutedNote" hidden>本次不使用</span>
           </div>
         </div>
-        <div class="checks-grid only-compress">
+        <div class="checks-grid">
           <label class="checkbox"><input type="checkbox" id="chkOutputToSource"> 输出到源文件夹</label>
           <label class="checkbox"><input type="checkbox" id="chkPreserveStructure" checked> 保持目录结构</label>
           <label class="checkbox"><input type="checkbox" id="chkRecursive" checked> 递归子目录</label>
-          <label class="checkbox"><input type="checkbox" id="chkOverwrite"> 覆盖已存在文件</label>
+          <label class="checkbox" title="不勾选时，输出目录里已存在的同名文件会被跳过，不改名、不覆盖"><input type="checkbox" id="chkOverwrite"> 覆盖已存在文件</label>
         </div>
       </div>
     </section>
@@ -86,29 +87,50 @@
           </div>
           <div class="sorter-actions">
             <button class="btn btn-sm btn-scan" id="btnScan"><svg class="icon"><use href="#i-scan" xlink:href="#i-scan"/></svg>扫描照片</button>
-            <button class="btn btn-sm" id="btnSelectAll">全选</button>
-            <button class="btn btn-sm" id="btnSelectNone">全不选</button>
-            <button class="btn btn-sm" id="btnSelectNonDup">仅选非重复</button>
+            <span class="opt-cluster select-cluster">
+              <button class="btn btn-sm btn-quiet" id="btnSelectAll">全选</button>
+              <button class="btn btn-sm btn-quiet" id="btnSelectNone">全不选</button>
+              <button class="btn btn-sm btn-quiet" id="btnSelectNonDup">仅选非重复</button>
+              <button class="btn btn-sm btn-quiet" id="btnSelectDup">仅选重复</button>
+            </span>
+          </div>
+        </div>
+        <div class="sorter-head sorter-head-dst">
+          <label class="field-label" for="sorterDst">整理输出</label>
+          <div class="sorter-src">
+            <input type="text" id="sorterDst" class="path-input" placeholder="归档结果写到这里…" readonly>
+            <button class="btn btn-sm" id="btnSorterBrowseDst" title="选择整理输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <button class="btn btn-sm btn-danger" id="btnClearSorterDst" title="清除整理输出目录"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
           </div>
         </div>
         <div class="sorter-options">
-          <label class="checkbox"><input type="checkbox" id="sorterRecursive"> 包含子文件夹</label>
-          <label class="checkbox"><input type="checkbox" id="sorterByType"> 按类型分子文件夹</label>
-          <label class="checkbox"><input type="checkbox" id="sorterCopy"> 复制（否则移动）</label>
-          <span class="combo-label">日期目录</span>
-          <input type="text" id="sorterDateFmt" class="fmt-input" value="{yyyy}-{mm}"
-                 list="dateFmtPresets" spellcheck="false" autocomplete="off"
-                 aria-label="日期目录格式"
-                 title="占位符：{yyyy} 年 · {yy} 两位年 · {mm} 月 · {m} 不补零月 · {dd} 日 · {d} 不补零日；用 / 分隔可建多级目录">
+          <span class="opt-cluster">
+            <label class="checkbox"><input type="checkbox" id="sorterRecursive"> 包含子文件夹</label>
+            <label class="checkbox"><input type="checkbox" id="sorterByType"> 按扩展名建子文件夹</label>
+          </span>
+          <span class="radio-group opt-cluster" role="radiogroup" aria-label="整理方式">
+            <label class="checkbox" title="源文件移到归档目录，源目录里不再保留"><input type="radio" name="sorterMode" id="sorterMove" value="move" checked> 移动</label>
+            <label class="checkbox" title="源文件原地保留，归档目录里放副本"><input type="radio" name="sorterMode" id="sorterCopy" value="copy"> 复制</label>
+          </span>
+          <span class="date-fmt-group">
+            <span class="combo-label">目录模板</span>
+            <input type="text" id="sorterDateFmt" class="fmt-input" value="{yyyy}-{mm}"
+                   list="dateFmtPresets" spellcheck="false" autocomplete="off"
+                   aria-label="归档目录模板"
+                   placeholder="{yyyy}-{mm}"
+                   title="目录名模板：花括号里是占位符，其余文字原样保留，用 / 分隔可建多级目录&#10;{yyyy} 2026 · {yy} 26 · {mm} 12 · {m} 12 · {mon} Dec · {month} December&#10;{dd} 07 · {d} 7 · {q} 4 · {qq} Q4 · {ww} 49 · {w} 49 · {weekday} 周一&#10;{hh} 时 · {nn} 分 · {ss} 秒">
+            <span class="fmt-preview" id="dateFmtPreview">→ 2026-12</span>
+          </span>
           <datalist id="dateFmtPresets">
-            <option value="{yyyy}-{mm}"></option>
-            <option value="{yyyy}/{mm}"></option>
-            <option value="{yyyy}-{mm}-{dd}"></option>
-            <option value="{yyyy}/{mm}/{dd}"></option>
-            <option value="{yyyy}年{mm}月"></option>
-            <option value="{yyyy}"></option>
+            <option value="{yyyy}-{mm}" label="年-月（默认）"></option>
+            <option value="{yyyy}-{mm}-{dd}" label="年-月-日"></option>
+            <option value="{yyyy}/{mm}" label="年 / 月（两级）"></option>
+            <option value="{yyyy}/{mm}/{dd}" label="年 / 月 / 日（三级）"></option>
+            <option value="{yyyy}年{mm}月" label="2026年12月"></option>
+            <option value="{yyyy}-{qq}" label="年-季度"></option>
+            <option value="{yyyy}-W{ww}" label="年-周"></option>
+            <option value="{yyyy}" label="只按年"></option>
           </datalist>
-          <span class="fmt-preview" id="dateFmtPreview">→ 年-月</span>
         </div>
       </div>
 
@@ -117,7 +139,7 @@
         <div class="photo-grid empty" id="photoGrid"></div>
         <div class="photo-empty" id="photoEmpty">
           <p class="empty-title">灯箱是空的</p>
-          <p class="empty-hint">点「扫描照片」读入目录，或在上方「整理源」里选文件夹。<br>每帧下方写明归档日期，非 EXIF 来源会单独标记。</p>
+          <p class="empty-hint">选好「整理源」后点「扫描照片」。<br>每帧下方是归档日期，非 EXIF 来源会单独标记。</p>
         </div>
       </div>
 
@@ -129,7 +151,7 @@
         <button class="btn btn-sm" id="btnNextPage">下一页</button>
         <span class="page-label" id="pageLabel">已选 0 张</span>
         <div class="spacer"></div>
-        <button class="btn btn-sm btn-danger" id="btnDeleteDup" title="移入 Windows 回收站，可从回收站还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
+        <button class="btn btn-sm btn-danger" id="btnDeleteDup" title="只处理已勾选的重复项；移入 Windows 回收站，可还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
       </div>
     </section>
 
@@ -148,12 +170,13 @@
             <div class="params-col">
               <div class="param-group">
                 <h3 class="group-title">图片</h3>
-                <p class="group-hint">JPEG / PNG / TIFF 等位图，GIF 只取第一帧；RAW 的输出同样套用这些参数。</p>
+                <p class="group-hint" title="支持 JPEG / PNG / TIFF 等位图；GIF 只取第一帧，动图会变成静态图；RAW 的输出恒为 jpg，其余参数照常套用。">位图与 RAW；RAW 固定输出 jpg</p>
                 <div class="slider-row">
-                  <label>压缩比例</label>
+                  <label>缩放比例</label>
                   <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
                   <span class="slider-val" id="ratioVal">50%</span>
                 </div>
+                <p class="inline-hint" id="ratioHint">长宽各缩 50% → 面积 25%</p>
                 <div class="slider-row">
                   <label>JPEG 质量</label>
                   <input type="range" id="qualitySlider" min="1" max="100" value="85" class="slider">
@@ -175,14 +198,14 @@
                     <option value="tiff">tiff</option>
                     <option value="gif">gif</option>
                   </select>
-                  <span class="hint">webp 有损，质量沿用 JPEG 质量</span>
+                  <span class="hint">有损；质量沿用 JPEG</span>
+                  <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
                 </div>
               </div>
             </div>
             <div class="params-col">
               <div class="param-group" id="param-group-video">
-                <h3 class="group-title">视频</h3>
-                <p class="group-hint">需要 ffmpeg，缺失时本组不可用。</p>
+                <h3 class="group-title">视频<span class="tag-tool">ffmpeg</span></h3>
                 <div class="slider-row">
                   <label>质量 CRF</label>
                   <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
@@ -193,8 +216,7 @@
                 </div>
               </div>
               <div class="param-group" id="param-group-audio">
-                <h3 class="group-title">音频</h3>
-                <p class="group-hint">需要 ffmpeg，缺失时本组不可用。</p>
+                <h3 class="group-title">音频<span class="tag-tool">ffmpeg</span></h3>
                 <div class="combo-row">
                   <label>输出格式</label>
                   <select id="audioFormat" class="combo">
@@ -222,6 +244,16 @@
               </div>
             </div>
           </div>
+          <div class="param-group meta-group" id="param-group-meta">
+            <h3 class="group-title">原始信息</h3>
+            <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">四类文件都生效，默认全保留；仅在需要改写时间时才动</p>
+            <div class="checkbox-row meta-checks">
+              <label class="checkbox"><input type="checkbox" id="chkKeepShootInfo" checked> 保留拍摄信息（拍摄时间 / 相机 / GPS）</label>
+              <label class="checkbox"><input type="checkbox" id="chkKeepFileTimes" checked> 保留文件创建与修改时间</label>
+              <label class="checkbox"><input type="checkbox" id="chkShootTimeFix" checked> 用拍摄时间校准文件时间</label>
+            </div>
+            <p class="inline-hint hint-warn" id="metaNote" hidden>当前输出格式写不了 EXIF：拍摄信息只能留在 jpg 里，本次仅保留文件时间</p>
+          </div>
           <div class="tab-summary" id="paramSummary" aria-live="polite"></div>
         </div>
 
@@ -230,9 +262,8 @@
           <div class="filter-toolbar">
             <button class="btn btn-sm" id="btnSelectAllFilter">全选</button>
             <button class="btn btn-sm" id="btnSelectNoneFilter">全不选</button>
-            <span class="hint">点分组标题可折叠；视频与音频需要 ffmpeg。</span>
+            <span class="hint">以下条件同时生效，留空不限；点分组标题可折叠</span>
           </div>
-          <p class="group-hint">只处理同时满足以下全部条件的文件，留空表示该条不限制。</p>
 
           <div class="filter-section">
             <h3 class="group-title">媒体类型</h3>
@@ -240,7 +271,7 @@
           </div>
 
           <div class="filter-section filter-size">
-            <h3 class="group-title">文件大小（按类型分别限制）</h3>
+            <h3 class="group-title">文件大小</h3>
             <div class="size-grid">
               <div class="size-row" data-kind="image">
                 <span class="size-kind">图片</span>
@@ -267,28 +298,29 @@
                 <input type="number" id="audMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="音频最大文件大小"><span class="unit">MB</span>
               </div>
             </div>
-            <p class="group-hint">0 表示不限；每个类型只受自己那一行约束。</p>
+            <p class="group-hint">0 = 不限；每类只受本行约束</p>
           </div>
 
           <div class="filter-grid">
             <div class="filter-section">
-              <h3 class="group-title">修改日期</h3>
+              <h3 class="group-title minor">文件修改日期</h3>
               <div class="unit-row">
                 <input type="date" id="dateFrom" class="date-input">
                 <span class="unit-sep">至</span>
                 <input type="date" id="dateTo" class="date-input">
               </div>
+              <p class="inline-hint" title="从别处拷贝来的照片，修改时间可能是拷贝当天，而不是拍摄当天。">按修改时间，不是拍摄时间</p>
             </div>
 
             <div class="filter-section">
-              <h3 class="group-title">文件名</h3>
+              <h3 class="group-title minor">文件名</h3>
               <div class="unit-row">
                 <input type="text" id="namePattern" class="text-input" placeholder="IMG_*.jpg 或 *川西*，留空不限">
               </div>
             </div>
 
             <div class="filter-section">
-              <h3 class="group-title">排除规则</h3>
+              <h3 class="group-title minor">排除规则</h3>
               <div class="checkbox-row">
                 <label class="checkbox"><input type="checkbox" id="chkExcludeArchive" checked> 压缩包</label>
                 <label class="checkbox"><input type="checkbox" id="chkExcludeCache" checked> 缓存与构建目录</label>
@@ -302,7 +334,8 @@
 
         <!-- 依赖工具 -->
         <div class="tab-content" id="tab-tools">
-          <p class="group-hint">视频压缩要 ffmpeg，RAW 解码要 dcraw 或 ImageMagick。留空自动检测，也可以手动指定。</p>
+          <h3 class="group-title">外部程序</h3>
+          <p class="group-hint">留空自动检测；视频需 ffmpeg，RAW 需 dcraw 或 ImageMagick</p>
           <div id="toolRows"></div>
           <div class="unit-row tool-redetect">
             <button class="btn btn-sm" id="btnReDetect"><svg class="icon"><use href="#i-tool" xlink:href="#i-tool"/></svg>重新检测</button>

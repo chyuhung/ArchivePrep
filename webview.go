@@ -160,6 +160,7 @@ func runWebviewGUI() error {
 		"reDetect":        func() { reDetectWebview(w) },
 		"openOut":         func() { openOutWebview(w) },
 		"startWithConfig": func(cfgJSON string) { startWithConfigWebview(w, cfgJSON) },
+		"cancelTask":      func() { cancelCurrentTask(w) },
 		"openUrl":         func(url string) { openURL(url) },
 		"onDropFiles":     func(paths []string) { onDropFilesWebview(w, paths) },
 		"browseTool":      func(toolKey string) string { return browseToolWebview(w, toolKey) },
@@ -175,6 +176,10 @@ func runWebviewGUI() error {
 		"openFolder":       func(path string) { openFolder(path) },
 		// 日期目录格式的实时预览（用真实的日期渲染，保证与落盘一致）
 		"previewDateFmt": func(pattern, date string) string { return previewDateFmt(pattern, date) },
+		"inspectDateFmt": func(pattern, date string) string {
+			b, _ := json.Marshal(inspectDateFmt(pattern, date))
+			return string(b)
+		},
 	}
 	for name, fn := range bindings {
 		if err := w.Bind(name, fn); err != nil {
@@ -404,6 +409,9 @@ func sizeFilterInputID(key string) (string, bool) {
 
 // applySettings 把 settings.ini 的全部键恢复到界面（键与前端一一对应）。
 func applySettings(w webview.WebView, data string) {
+	// 输入输出按模式分开存：compress_dst / sorter_dst。旧版只有一个共用键 dst，
+	// 留到最后统一迁移（谁缺就补谁），避免“先读到 dst 再被新键覆盖”的顺序问题。
+	var legacyDst, compressDst, sorterDst string
 	for _, line := range strings.Split(data, "\n") {
 		key, val, ok := splitIniLine(line)
 		if !ok || key == "" || strings.HasPrefix(key, "#") {
@@ -448,6 +456,12 @@ func applySettings(w webview.WebView, data string) {
 			w.Eval(fmt.Sprintf("document.getElementById('chkOutputToSource').checked = %s == '1';", val))
 		case "audio_copy":
 			w.Eval(fmt.Sprintf("document.getElementById('chkAudioCopy').checked = %s == '1';", val))
+		case "meta_shoot_info":
+			w.Eval(fmt.Sprintf("document.getElementById('chkKeepShootInfo').checked = %s == '1';", val))
+		case "meta_file_times":
+			w.Eval(fmt.Sprintf("document.getElementById('chkKeepFileTimes').checked = %s == '1';", val))
+		case "meta_shoot_fix":
+			w.Eval(fmt.Sprintf("document.getElementById('chkShootTimeFix').checked = %s == '1';", val))
 		case "exclude_archive":
 			w.Eval(fmt.Sprintf("document.getElementById('chkExcludeArchive').checked = %s == '1';", val))
 		case "exclude_cache":
@@ -486,9 +500,12 @@ func applySettings(w webview.WebView, data string) {
 				}
 			}
 		case "dst":
-			if val != "" {
-				w.Eval(fmt.Sprintf("document.getElementById('dstPath').value = '%s';", jsEscape(val)))
-			}
+			// 旧版的共用输出目录：只做迁移，不再直接写某个输入框。
+			legacyDst = val
+		case "compress_dst":
+			compressDst = val
+		case "sorter_dst":
+			sorterDst = val
 		case "ffmpeg", "ffprobe", "dcraw", "magick":
 			// 只有手动指定的路径才覆盖自动探测结果；空值不能清空已检测到的工具，
 			// 否则视频/音频参数会被错误置灰。恢复路径时必须同步状态标记，
@@ -539,13 +556,29 @@ func applySettings(w webview.WebView, data string) {
 		case "sorter_bytype":
 			w.Eval(fmt.Sprintf("document.getElementById('sorterByType').checked = %s == '1';", val))
 		case "sorter_copy":
-			w.Eval(fmt.Sprintf("document.getElementById('sorterCopy').checked = %s == '1';", val))
+			// 移动/复制是 radio 组，两个必须一起设置。
+			w.Eval(fmt.Sprintf("window.setSorterCopy && window.setSorterCopy(%s == '1');", val))
 		case "sorter_recursive":
 			w.Eval(fmt.Sprintf("document.getElementById('sorterRecursive').checked = %s == '1';", val))
 		}
 	}
-	// 恢复扩展名勾选后同步分组状态与置灰上下文。
-	w.Eval("window.refreshExtGroups && window.refreshExtGroups(); window.refreshContext && window.refreshContext();")
+	// 两个输出目录分别恢复到各自的输入框；旧键 dst 只用来补空缺，
+	// 升级后不会把“压缩输出”错写成“整理输出”（反之亦然）。
+	if compressDst == "" {
+		compressDst = legacyDst
+	}
+	if sorterDst == "" {
+		sorterDst = legacyDst
+	}
+	if compressDst != "" {
+		w.Eval(fmt.Sprintf("document.getElementById('compressDst').value = %s;", jsStr(compressDst)))
+	}
+	if sorterDst != "" {
+		w.Eval(fmt.Sprintf("document.getElementById('sorterDst').value = %s;", jsStr(sorterDst)))
+	}
+	// 恢复扩展名勾选后同步分组状态与置灰上下文；元数据选项也要重算一次
+	// （「用拍摄时间校准」依赖「保留文件时间」的勾选状态）。
+	w.Eval("window.refreshExtGroups && window.refreshExtGroups(); window.refreshContext && window.refreshContext(); window.syncMetaOptions && window.syncMetaOptions();")
 }
 
 // sourcesJS 生成把源路径写回界面的脚本。
@@ -621,15 +654,23 @@ func browseToolWebview(w webview.WebView, toolKey string) string {
 func openOutWebview(w webview.WebView) {
 	// 通过 JS 读取输出目录并调用 Go
 	w.Eval(`(async function() {
-		var toSource = document.getElementById('chkOutputToSource').checked;
+		// 两个模式各有输出目录：整理模式永远用「整理输出」，
+		// 压缩模式才认「输出到源文件夹」。
+		var compressMode = document.getElementById('app').dataset.mode === 'compress';
+		var toSource = compressMode && document.getElementById('chkOutputToSource').checked;
 		var dir = '';
 		// getSrcDir 是 Go 绑定，返回 Promise，必须 await 才有值。
 		if (toSource) {
 			dir = await window.getSrcDir();
-		} else {
-			dir = document.getElementById('dstPath').value;
 		}
-		if (dir) window.openOutDir(dir);
+		if (!dir) {
+			dir = (compressMode ? document.getElementById('compressDst') : document.getElementById('sorterDst')).value;
+		}
+		if (dir) {
+			window.openOutDir(dir);
+		} else {
+			appendLog('还没有选择' + (compressMode ? '压缩输出' : '整理输出') + '目录', 'warn');
+		}
 	})();`)
 }
 
@@ -675,6 +716,17 @@ func (w configWire) toConfig() Config {
 	return cfg
 }
 
+// cancelCurrentTask 取消当前正在跑的压缩或整理任务。
+// 压缩与整理共用 wvState.cancel（同一时刻只可能有一个任务，见 running 判断）。
+func cancelCurrentTask(w webview.WebView) {
+	if !wvState.running.Load() {
+		return
+	}
+	if wvState.cancel != nil {
+		wvState.cancel()
+	}
+}
+
 func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 	if wvState.running.Load() {
 		if wvState.cancel != nil {
@@ -682,7 +734,6 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 		}
 		return
 	}
-
 	var wire configWire
 	if err := json.Unmarshal([]byte(cfgJSON), &wire); err != nil {
 		w.Eval(fmt.Sprintf("appendLog('配置解析失败: %s', 'error'); alert('配置解析失败: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
@@ -824,9 +875,9 @@ type organizeCfg struct {
 
 // finishOrganizeUI 复位整理按钮，并通知前端移除已移动项。
 // 复制模式下源文件仍在，保留列表项；移动模式下移除。
-func finishOrganizeUI(w webview.WebView, movedPaths []string, copyMode bool) {
+func finishOrganizeUI(w webview.WebView, movedPaths []string, copyMode bool, canceled bool) {
 	b, _ := json.Marshal(movedPaths)
-	w.Eval(fmt.Sprintf("window.onOrganizeDone && window.onOrganizeDone(%s,%t)", string(b), copyMode))
+	w.Eval(fmt.Sprintf("window.onOrganizeDone && window.onOrganizeDone(%s,%t,%t)", string(b), copyMode, canceled))
 }
 
 // organizePhotosWebview 执行整理：移动/复制到 年/月 目录，重复/无日期分流。
@@ -838,12 +889,12 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	var cfg organizeCfg
 	if err := json.Unmarshal([]byte(cfgJSON), &cfg); err != nil {
 		w.Eval("appendLog('整理参数解析失败: " + jsEscape(err.Error()) + "', 'error')")
-		finishOrganizeUI(w, nil, false)
+		finishOrganizeUI(w, nil, false, false)
 		return
 	}
 	if cfg.Dest == "" {
 		w.Eval("appendLog('未指定输出目录', 'error')")
-		finishOrganizeUI(w, nil, false)
+		finishOrganizeUI(w, nil, false, false)
 		return
 	}
 	// 目标不能位于源文件夹内部。使用扫描时记录的实际根目录，
@@ -851,13 +902,13 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	absDest, err := filepath.Abs(cfg.Dest)
 	if err == nil && wvState.srcRoot != "" && pathsNested(wvState.srcRoot, absDest) {
 		w.Eval("appendLog('输出目录不能在源文件夹内部', 'error')")
-		finishOrganizeUI(w, nil, false)
+		finishOrganizeUI(w, nil, false, false)
 		return
 	}
 	if _, err := os.Stat(cfg.Dest); err != nil {
 		if err := os.MkdirAll(cfg.Dest, 0755); err != nil {
 			w.Eval("appendLog('创建输出目录失败: " + jsEscape(err.Error()) + "', 'error')")
-			finishOrganizeUI(w, nil, false)
+			finishOrganizeUI(w, nil, false, false)
 			return
 		}
 	}
@@ -882,7 +933,7 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	}
 	if len(items) == 0 {
 		w.Eval("appendLog('没有可整理的照片', 'warn')")
-		finishOrganizeUI(w, nil, false)
+		finishOrganizeUI(w, nil, false, false)
 		return
 	}
 
@@ -890,23 +941,33 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 	// 整理用的是另一组设置（日期目录、复制/移动、子文件夹）。这里同样落盘，
 	// 否则只整理不压缩的用户重启后又回到默认值。
 	w.Eval("if (window.buildSettingsIni) window.saveSettings(window.buildSettingsIni());")
+	ctx, cancel := context.WithCancel(context.Background())
+	wvState.cancel = cancel
 	wvState.running.Store(true)
-	w.Eval("document.getElementById('btnOrganizeText').textContent = '整理中…'; document.getElementById('btnOrganize').dataset.running = 'true';")
+	// 批量移动几百张要花时间，按钮变成「取消整理」，随时可以停下。
+	w.Eval("document.getElementById('btnOrganizeText').textContent = '取消整理';" +
+		"document.getElementById('btnOrganize').dataset.running = 'true';" +
+		"document.getElementById('btnOrganize').querySelector('use').setAttribute('href','#i-stop');")
 	w.Eval("setProgress(0, '正在整理…');")
 
 	go func() {
-		defer func() { wvState.running.Store(false) }()
-		results, failures := ExecuteMovesWithFailures(plan, cfg.Copy, func(done, total int) {
+		// 先 cancel 再放开 running：反过来会让“刚结束就被新任务覆盖”的窗口出现。
+		defer func() { cancel(); wvState.running.Store(false) }()
+		results, failures, stopped := ExecuteMovesWithCancel(plan, cfg.Copy, func(done, total int) {
 			w.Eval(fmt.Sprintf("setProgress(%d, '整理中 %d/%d')", done*100/max(1, total), done, total))
-		})
-		dupGroups := GroupDuplicates(wvState.sortItems)
-		reportName := fmt.Sprintf("整理报告_%s.xlsx", time.Now().Format("20060102_150405"))
-		reportPath := filepath.Join(cfg.Dest, reportName)
-		if err := WriteReport(results, dupGroups, len(wvState.sortItems), reportPath); err != nil {
-			w.Eval("appendLog('Excel 报告生成失败: " + jsEscape(err.Error()) + "', 'warn')")
-		} else {
-			w.Eval("appendLog('Excel 报告已生成: " + jsEscape(reportPath) + "', 'success')")
+		}, func() bool { return ctx.Err() != nil })
+
+		if len(results) > 0 {
+			dupGroups := GroupDuplicates(wvState.sortItems)
+			reportName := fmt.Sprintf("整理报告_%s.xlsx", time.Now().Format("20060102_150405"))
+			reportPath := filepath.Join(cfg.Dest, reportName)
+			if err := WriteReport(results, dupGroups, len(wvState.sortItems), reportPath); err != nil {
+				w.Eval("appendLog('Excel 报告生成失败: " + jsEscape(err.Error()) + "', 'warn')")
+			} else {
+				w.Eval("appendLog('Excel 报告已生成: " + jsEscape(reportPath) + "', 'success')")
+			}
 		}
+
 		dupMoved, noDateMoved := 0, 0
 		for _, r := range results {
 			if r.Item.IsDuplicate {
@@ -916,8 +977,15 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 				noDateMoved++
 			}
 		}
-		w.Eval(fmt.Sprintf("appendLog('整理完成: %d 张（重复 %d，无日期 %d）', 'success')",
-			len(results), dupMoved, noDateMoved))
+		if stopped {
+			remaining := len(plan) - len(results) - len(failures)
+			w.Eval(fmt.Sprintf("appendLog('%s', 'warn')", jsEscape(fmt.Sprintf(
+				"已取消整理：完成 %d 张（重复 %d，待修复日期 %d），%d 张未处理",
+				len(results), dupMoved, noDateMoved, max(0, remaining)))))
+		} else {
+			w.Eval(fmt.Sprintf("appendLog('%s', 'success')", jsEscape(fmt.Sprintf(
+				"整理完成: %d 张（重复 %d，待修复日期 %d）", len(results), dupMoved, noDateMoved))))
+		}
 		if len(failures) > 0 {
 			detail := make([]string, 0, min(len(failures), 5))
 			for _, f := range failures[:min(len(failures), 5)] {
@@ -926,8 +994,14 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 			w.Eval(fmt.Sprintf("appendLog(%s, 'error')", jsStr(
 				fmt.Sprintf("%d 张整理失败（未计入报告）：%s%s", len(failures), strings.Join(detail, "、"), map[bool]string{true: "…", false: ""}[len(failures) > 5]))))
 		}
-		w.Eval(fmt.Sprintf("setProgress(100, '完成: %d 张已整理%s')", len(results),
-			map[bool]string{true: fmt.Sprintf("，%d 张失败", len(failures)), false: ""}[len(failures) > 0]))
+		if stopped {
+			w.Eval(fmt.Sprintf("setProgress(%d, '已取消：完成 %d/%d 张')",
+				len(results)*100/max(1, len(plan)), len(results), len(plan)))
+		} else {
+			w.Eval(fmt.Sprintf("setProgress(100, '完成: %d 张已整理%s')", len(results),
+				map[bool]string{true: fmt.Sprintf("，%d 张失败", len(failures)), false: ""}[len(failures) > 0]))
+		}
+
 		moved := make([]string, 0, len(results))
 		for _, r := range results {
 			moved = append(moved, r.Item.Path)
@@ -947,11 +1021,13 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 			}
 			wvState.sortItems = kept
 		}
-		finishOrganizeUI(w, moved, cfg.Copy)
+		finishOrganizeUI(w, moved, cfg.Copy, stopped)
 	}()
 }
 
-// deleteDuplicatesWebview 把选中的重复照片移入回收站（每组保留第一张）。
+// deleteDuplicatesWebview 把传入的重复照片移入回收站。
+// 只处理当前扫描结果里标记为 isDuplicate 的项：界面按勾选状态传路径，
+// 这里再兜一层，避免误传把保留的那一张删掉。
 func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) string {
 	if wvState.running.Load() {
 		w.Eval("appendLog('整理进行中，暂不能删除重复项', 'warn')")
@@ -1001,16 +1077,7 @@ func deleteDuplicatesWebview(w webview.WebView, pathsJSON string) string {
 // previewDateFmt 用一张照片的日期渲染日期目录格式，供界面实时回显。
 // date 为 "YYYY-MM-DD"，空或非法时用今天；返回值与 BuildTarget 用的是同一套规则。
 func previewDateFmt(pattern, date string) string {
-	t := time.Now()
-	if dt, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(date), time.Local); err == nil {
-		t = dt
-	}
-	segs := dateDirSegments(formatDateDir(t, pattern))
-	if len(segs) == 0 {
-		// 与 BuildTarget 一致：整段非法时退回默认年月。
-		segs = dateDirSegments(formatDateDir(t, defaultDatePattern))
-	}
-	return strings.Join(segs, "/")
+	return inspectDateFmt(pattern, date).Dir
 }
 
 // getThumbWebview 返回缩略图 data URL（未就绪返回空串，前端轮询重试）。

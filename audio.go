@@ -135,7 +135,7 @@ func processAudio(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 	if dstInfo, err := os.Stat(dstFile); err == nil {
 		res.saved = srcInfo.Size() - dstInfo.Size()
 	}
-	if err := copyMetadata(srcFile, dstFile, kindAudio); err != nil {
+	if err := copyMetadata(srcFile, dstFile, kindAudio, cfg); err != nil {
 		reportWarn(rep, err.Error())
 	}
 	return res
@@ -153,5 +153,7 @@ func buildAudioArgs(cfg Config, src, dst string) ([]string, error) {
 	if br := cfg.AudioBitrate; br > 0 && bitrateBased[format] {
 		args = append(args, "-b:a", strconv.Itoa(br)+"k")
 	}
-	return append(args, "-progress", "pipe:1", "-nostats", "-map_metadata", "0", dst), nil
+	args = append(args, "-progress", "pipe:1", "-nostats")
+	args = append(args, mapMetadataArgs(cfg)...)
+	return append(args, dst), nil
 }

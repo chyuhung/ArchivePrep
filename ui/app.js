@@ -22,16 +22,19 @@ function switchMode(mode) {
   document.getElementById('btnStart').classList.toggle('hidden', mode !== 'compress');
   document.getElementById('btnOrganize').classList.toggle('hidden', mode !== 'sorter');
   applyModeAvailability();
+  syncDstAvailability();
   if (mode === 'sorter') {
     // 灯箱刚显示出来才有尺寸，等一帧再按实际能放下的格数重排。
     requestAnimationFrame(() => relayoutGrid());
   }
 }
 
-// 压缩专用控件：整理模式下置灰且真正 disabled（点不动、也 Tab 不到）。
-// 「输出目录」两种模式共用（整理也要往那里写），所以始终可点。
+// 压缩专用控件：整理模式下整块收起（压缩登记条）或置灰且真正 disabled。
+// 输入与输出按模式各有一套：压缩用「压缩源 / 压缩输出」，整理用「整理源 / 整理输出」，
+// 互不影响，因此这里不需要任何“共用”说明。
 const COMPRESS_ONLY_IDS = [
   'srcPath', 'btnBrowseSrcDir', 'btnBrowseSrcFile', 'btnClearSrc',
+  'compressDst', 'btnBrowseCompressDst',
   'chkOutputToSource', 'chkPreserveStructure', 'chkRecursive', 'chkOverwrite'
 ];
 
@@ -42,9 +45,26 @@ function applyModeAvailability() {
     if (el) el.disabled = off;
   });
 }
+
+// 「输出到源文件夹」勾上后，压缩输出目录完全不参与本次压缩。留着一个可改的
+// 输入框只会让人以为结果会写进去——这里直接禁用，并用角标说明“本次不使用”。
+// 整理输出是另一套输入框，不受这个勾选影响。
+function syncDstAvailability() {
+  const dst = document.getElementById('compressDst');
+  const browse = document.getElementById('btnBrowseCompressDst');
+  const note = document.getElementById('dstMutedNote');
+  const toSource = document.getElementById('chkOutputToSource');
+  const muted = currentMode === 'compress' && !!(toSource && toSource.checked);
+  dst.disabled = muted;
+  if (browse) browse.disabled = muted;
+  if (note) note.hidden = !muted;
+  dst.title = muted ? '已勾选「输出到源文件夹」，压缩结果写在源文件旁边，此目录不参与本次压缩' : '';
+}
 document.getElementById('modeBtnSorter').addEventListener('click', () => switchMode('sorter'));
 document.getElementById('modeBtnCompress').addEventListener('click', () => switchMode('compress'));
+document.getElementById('chkOutputToSource').addEventListener('change', syncDstAvailability);
 applyModeAvailability();
+syncDstAvailability();
 
 // 窗口尺寸变化：灯箱能放的格数变了就重排（防抖，避免拖动窗口时反复重画）
 let gridResizeTimer = 0;
@@ -83,7 +103,20 @@ function bindSlider(sliderId, valId, suffix, formatter) {
   slider.addEventListener('input', update);
   update();
 }
-bindSlider('ratioSlider', 'ratioVal', '%');
+// 缩放比例按长宽算，不是按面积：50% 会让面积只剩 1/4。
+// 直接在标尺右侧把它换算成面积写出来，省得按“体积减半”来预期。
+const ratioSliderEl = document.getElementById('ratioSlider');
+function paintRatio() {
+  const v = parseInt(ratioSliderEl.value, 10) || 0;
+  document.getElementById('ratioVal').textContent = v + '%';
+  const area = Math.round(v * v / 100);
+  document.getElementById('ratioHint').textContent = v >= 100
+    ? '保持原始尺寸，只按「JPEG 质量」压缩'
+    : '长宽各缩 ' + v + '% → 面积 ' + area + '%，体积接近此值';
+  paintSlider(ratioSliderEl);
+}
+ratioSliderEl.addEventListener('input', paintRatio);
+paintRatio();
 bindSlider('qualitySlider', 'qualityVal', '');
 bindSlider('crfSlider', 'crfVal', '');
 document.getElementById('maxSlider').addEventListener('input', e => {
@@ -131,8 +164,13 @@ extConfig.forEach(grp => {
   });
   div.appendChild(boxes);
   const custom = document.createElement('div');
+  // 不再为每组重复一遍「自定义:」标签——四组各写一次纯属噪音，
+  // 用占位符表达同一件事，title 里给完整示例。
   custom.className = 'ext-custom';
-  custom.innerHTML = `<label>自定义:</label><input type="text" data-kind="${grp.kind}" class="ext-custom-input" placeholder="逗号分隔，如 .heic,.avif">`;
+  custom.innerHTML = `<input type="text" data-kind="${grp.kind}" class="ext-custom-input"` +
+    ` aria-label="${grp.title}自定义扩展名"` +
+    ` title="自定义扩展名，逗号分隔，如 .heic,.avif"` +
+    ` placeholder="＋ 自定义，如 .heic">`;
   div.appendChild(custom);
   extGroupsEl.appendChild(div);
 });
@@ -167,6 +205,45 @@ function ffmpegAvailable() {
   return !!(el && el.value.trim() !== '' && st && st.className.includes('ok'));
 }
 
+// RAW 的输出格式是固定的 jpg：选了 png/webp 只影响位图，RAW 不会跟着变。
+// 选中 RAW 且格式不是 jpg 时，在格式行旁挂一句提醒，别让人以为 RAW 也转了。
+function syncRawFmtNote() {
+  const note = document.getElementById('rawFmtNote');
+  if (!note) return;
+  const fmt = document.getElementById('imageFormat').value;
+  const g = document.getElementById('ext_group_raw');
+  const rawOn = !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
+  note.hidden = !(rawOn && fmt && fmt !== 'jpg');
+}
+
+// 元数据选项联动：
+//  - 不保留文件时间时，「用拍摄时间校准」没有落点，置灰并禁用；
+//  - 输出格式明确不是 jpg（png/webp/bmp/gif/tiff）时 EXIF 写不进去，挂一条提示。
+function syncMetaOptions() {
+  const keepTimes = document.getElementById('chkKeepFileTimes');
+  const keepInfo = document.getElementById('chkKeepShootInfo');
+  const fix = document.getElementById('chkShootTimeFix');
+  const row = fix ? fix.closest('.checkbox') : null;
+  const fixable = !!(keepTimes && keepTimes.checked);
+  if (fix) fix.disabled = !fixable;
+  if (row) row.classList.toggle('disabled', !fixable);
+
+  const note = document.getElementById('metaNote');
+  if (!note) return;
+  const fmt = document.getElementById('imageFormat').value;
+  const g = document.getElementById('ext_group_image');
+  const imgOn = !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
+  const show = imgOn && keepInfo && keepInfo.checked && fmt && fmt !== 'jpg';
+  note.hidden = !show;
+  if (show) {
+    // 说清楚是哪一种输出写不了，以及 RAW 不受影响（RAW 恒输出 jpg）。
+    note.textContent = fmt + ' 写不了 EXIF：位图会丢拍摄信息，只剩文件时间（RAW 仍输出 jpg），要保留请选 jpg';
+  }
+}
+document.getElementById('chkKeepFileTimes').addEventListener('change', syncMetaOptions);
+document.getElementById('chkKeepShootInfo').addEventListener('change', syncMetaOptions);
+document.getElementById('imageFormat').addEventListener('change', syncMetaOptions);
+
 window.refreshContext = function() {
   const ffmpegOk = ffmpegAvailable();
   const videoGroup = document.getElementById('ext_group_video');
@@ -192,7 +269,11 @@ window.refreshContext = function() {
   });
   // ffmpeg 状态变化会影响“本次”摘要里说的内容，顺手同步一次。
   if (window.updateParamSummary) window.updateParamSummary();
+  syncRawFmtNote();
+  syncMetaOptions();
 };
+document.getElementById('imageFormat').addEventListener('change', syncRawFmtNote);
+syncMetaOptions();
 
 // ===== 参数摘要：把这次要执行的参数写成一句话 =====
 function initParamSummary() {
@@ -227,6 +308,20 @@ function initParamSummary() {
         parts.push('音频 ' + val('audioFormat') + ' ' + val('audioBitrate') + ' kbps');
       }
     }
+    // 元数据策略对所有类型生效，单独一段，避免和图片/视频参数混在一起。
+    const keepInfo = document.getElementById('chkKeepShootInfo');
+    const keepTimes = document.getElementById('chkKeepFileTimes');
+    const fix = document.getElementById('chkShootTimeFix');
+    const infoOn = !!(keepInfo && keepInfo.checked);
+    const timesOn = !!(keepTimes && keepTimes.checked);
+    const fixOn = timesOn && !!(fix && fix.checked);
+    let metaText;
+    if (infoOn && timesOn) metaText = fixOn ? '原始信息 保留（按拍摄时间校准）' : '原始信息 保留';
+    else if (infoOn) metaText = '原始信息 仅 EXIF';
+    else if (timesOn) metaText = fixOn ? '原始信息 仅文件时间（按拍摄时间校准）' : '原始信息 仅文件时间';
+    else metaText = '原始信息 不保留';
+    parts.push(metaText);
+
     el.textContent = parts.length ? parts.join('　｜　') : '还没有选中任何媒体类型';
   };
   const tab = document.getElementById('tab-params');
@@ -249,6 +344,15 @@ document.querySelectorAll('.ext-group-title').forEach(title => {
 refreshExtGroups();
 initParamSummary();
 
+// GIF 只取第一帧：勾上这个格式时明说一次，别等处理完才发现动图变成了静图。
+let gifWarned = false;
+document.getElementById('extGroups').addEventListener('change', e => {
+  const cb = e.target;
+  if (!cb || cb.dataset.ext !== '.gif' || !cb.checked || gifWarned) return;
+  gifWarned = true;
+  appendLog('GIF 只压缩第一帧，动图会变成静态图', 'warn');
+});
+
 // ===== 依赖工具 =====
 const tools = [
   { key: 'ffmpeg', label: 'ffmpeg', required: true },
@@ -262,7 +366,7 @@ tools.forEach(t => {
   row.className = 'tool-row';
   row.innerHTML = `
     <label>${t.label}</label>
-    <input type="text" class="path-input" id="tool_${t.key}" placeholder="自动检测或手动指定路径" readonly data-auto="0" title="${t.label}路径">
+    <input type="text" class="path-input" id="tool_${t.key}" placeholder="留空自动检测" readonly data-auto="0" title="${t.label} 的完整路径；留空则自动检测">
     <button class="btn btn-sm" data-tool="${t.key}">浏览…</button>
     <span class="tool-status" id="status_${t.key}">检测中…</span>
   `;
@@ -307,9 +411,9 @@ document.getElementById('btnBrowseSrcFile').addEventListener('click', async () =
   const p = await window.browseSrcFile();
   if (p) setSrcPath(p);
 });
-document.getElementById('btnBrowseDst').addEventListener('click', async () => {
+document.getElementById('btnBrowseCompressDst').addEventListener('click', async () => {
   const p = await window.browseDst();
-  if (p) document.getElementById('dstPath').value = p;
+  if (p) document.getElementById('compressDst').value = p;
 });
 document.getElementById('btnClearSrc').addEventListener('click', () => window.clearSrc());
 document.getElementById('btnReDetect').addEventListener('click', () => window.reDetect());
@@ -329,8 +433,23 @@ document.getElementById('btnToggleLog').addEventListener('click', () => {
   document.getElementById('logToggleText').textContent = sec.classList.contains('collapsed') ? '展开' : '收起';
 });
 document.getElementById('btnSelectAllFilter').addEventListener('click', () => {
-  document.querySelectorAll('#extGroups .ext-box input').forEach(cb => { cb.checked = true; });
+  // 缺 ffmpeg 时视频/音频即使勾上也处理不了（提交时会被剔除），
+  // 这里就别把它们勾起来，否则“全选”与实际执行的范围不一致。
+  const ffmpegOk = ffmpegAvailable();
+  let skipped = 0;
+  document.querySelectorAll('#extGroups .ext-box input').forEach(cb => {
+    const kind = cb.dataset.kind;
+    if (!ffmpegOk && (kind === 'video' || kind === 'audio')) {
+      cb.checked = false;
+      skipped++;
+      return;
+    }
+    cb.checked = true;
+  });
   refreshExtGroups();
+  if (skipped > 0) {
+    appendLog('未选中视频/音频：未检测到可用的 ffmpeg（到「依赖工具」页指定后可用）', 'warn');
+  }
 });
 document.getElementById('btnSelectNoneFilter').addEventListener('click', () => {
   document.querySelectorAll('#extGroups .ext-box input').forEach(cb => { cb.checked = false; });
@@ -340,7 +459,7 @@ document.getElementById('btnOpenOut').addEventListener('click', () => window.ope
 document.getElementById('btnStart').addEventListener('click', () => {
   const running = document.getElementById('btnStart').dataset.running === 'true';
   if (running) {
-    window.startWithConfig('cancel');
+    window.cancelTask();
     return;
   }
   const cfg = collectConfig();
@@ -367,12 +486,11 @@ let photoPage = 0;
 let photoAnchor = -1;       // Shift 范围选择锚点
 let lastScannedSrc = '';    // 最近一次成功扫描的源目录（空 = 还没扫过）
 
-// ===== 日期目录格式 =====
-// 界面只收集「占位符格式串」，真正的渲染交给 Go（previewDateFmt），
-// 这样示例与实际落盘用的是同一套规则，不会出现"预览一层、落地另一层"。
+// ===== 归档目录模板 =====
+// 界面只收集「占位符模板」，真正的渲染、合法化与体检交给 Go（inspectDateFmt），
+// 这样预览与实际落盘用的是同一套规则，不会出现"预览一层、落地另一层"。
 const dateFmtInput = document.getElementById('sorterDateFmt');
 const dateFmtPreview = document.getElementById('dateFmtPreview');
-const DATE_FMT_TOKENS = /\{(yyyy|yy|mm|m|dd|d)\}/i;
 let dateFmtTimer = 0;
 
 function todayISO() {
@@ -393,26 +511,38 @@ function samplePhotoDate() {
 
 async function refreshDateFmtPreview() {
   const pattern = dateFmtInput.value;
-  const hasToken = DATE_FMT_TOKENS.test(pattern);
-  let out = null;
+  let info = null;
   try {
-    out = await window.previewDateFmt(pattern, samplePhotoDate());
+    const raw = await window.inspectDateFmt(pattern, samplePhotoDate());
+    info = raw ? JSON.parse(raw) : null;
   } catch (e) {
-    out = null; // 绑定不可用（例如在浏览器里预览界面）：保持中性，别误报格式错
+    info = null; // 绑定不可用（例如在浏览器里预览界面）：保持中性，别误报格式错
   }
-  if (out === null) {
+  if (!info) {
     dateFmtPreview.classList.remove('bad');
-    dateFmtPreview.textContent = '→ 年-月';
+    dateFmtPreview.textContent = '→ 2026-12';
     return;
   }
-  if (!out) {
-    dateFmtPreview.classList.add('bad');
-    dateFmtPreview.textContent = '→ 格式无效，按年-月归档';
-    return;
-  }
-  dateFmtPreview.classList.toggle('bad', !hasToken);
-  dateFmtPreview.textContent = (hasToken ? '→ ' : '→ 全部同级 · ') + out + '/';
-  dateFmtPreview.title = '整理后照片会放进「' + out + '」这一层目录';
+
+  const dir = info.dir || '';
+  const unknown = info.unknown || [];
+  const notes = [];
+  if (info.fallback) notes.push('格式无效，已按年-月');
+  if (info.empty) notes.push('无日期占位符，全部同级');
+  if (info.sanitized) notes.push('非法字符已替换');
+  if (unknown.length) notes.push('未识别 ' + unknown.join(' '));
+
+  const head = dir ? '→ ' + dir + '/' : '→ （未能生成目录）';
+  dateFmtPreview.textContent = head + (notes.length ? ' · ' + notes.join(' · ') : '');
+  dateFmtPreview.classList.toggle('bad', !!info.fallback || !!info.sanitized || unknown.length > 0);
+
+  const tips = [];
+  if (dir) tips.push('整理后照片会放进「' + dir + '」这一层目录');
+  if (info.empty) tips.push('模板里没有占位符，所有照片会平铺在输出目录的同一层');
+  if (info.sanitized) tips.push('含 Windows 目录名不允许的字符（如 : ? * | " < >）或超长，已自动替换/截断');
+  if (unknown.length) tips.push('这些占位符不认识：' + unknown.join(' '));
+  tips.push('可用占位符：{yyyy} {yy} {mm} {m} {mon} {month} {dd} {d} {q} {qq} {ww} {w} {weekday} {hh} {nn} {ss}；用 / 分隔可建多级目录');
+  dateFmtPreview.title = tips.join('\n');
 }
 
 function scheduleDateFmtPreview() {
@@ -428,6 +558,15 @@ window.setDateFmt = function (v) {
   refreshDateFmtPreview();
 };
 
+// 整理方式二选一（移动 / 复制）。radio 组不会自动回退，恢复设置时必须
+// 两个一起设置，否则从“复制”改回“移动”后会出现两个都没选中。
+window.setSorterCopy = function (copy) {
+  const c = document.getElementById('sorterCopy');
+  const m = document.getElementById('sorterMove');
+  if (c) c.checked = !!copy;
+  if (m) m.checked = !copy;
+};
+
 // 启动时先按今天算一个示例，等扫描到照片后再换成真实日期。
 refreshDateFmtPreview();
 
@@ -439,6 +578,15 @@ document.getElementById('btnSorterBrowse').addEventListener('click', async () =>
   // 换了源目录，旧的扫描结果就不作数了：清掉，等用户按「扫描照片」。
   // （同目录重扫时保留也无意义，避免旧列表与新模式混在一起。）
   if (p !== lastScannedSrc) clearScanResult();
+});
+
+// 整理输出：与压缩输出各存一份，互不覆盖。
+document.getElementById('btnSorterBrowseDst').addEventListener('click', async () => {
+  const p = await window.browseDst();
+  if (p) document.getElementById('sorterDst').value = p;
+});
+document.getElementById('btnClearSorterDst').addEventListener('click', () => {
+  document.getElementById('sorterDst').value = '';
 });
 
 // 清除整理源：与压缩源的 X 一致，一次清掉源路径、扫描结果、勾选与灯箱。
@@ -498,7 +646,7 @@ document.getElementById('btnScan').addEventListener('click', async () => {
   renderPhotoGrid();
   const dupCount = items.filter(i => i.isDuplicate).length;
   const noDate = items.filter(i => !i.date).length;
-  appendLog('扫描完成：共 ' + items.length + ' 张（重复 ' + dupCount + '，无有效日期 ' + noDate + '）', 'success');
+  appendLog('扫描完成：共 ' + items.length + ' 张（重复 ' + dupCount + '，待修复日期 ' + noDate + '）', 'success');
   // 0 张时别只报个数：最常见的原因是照片在子文件夹里，而「包含子文件夹」没勾。
   if (items.length === 0) {
     appendLog(recursive
@@ -618,7 +766,8 @@ function renderPhotoGrid() {
         date.appendChild(src);
       }
     } else {
-      date.textContent = '无有效日期';
+      date.textContent = '待修复日期';
+      date.title = '没有可用的拍摄/文件日期，整理后会放进「待修复日期」目录';
     }
     meta.appendChild(line);
     meta.appendChild(date);
@@ -693,7 +842,14 @@ function updatePageLabel() {
   jump.max = pages;
   jump.disabled = pages <= 1;
   document.getElementById('pageTotal').textContent = pages;
-  document.getElementById('pageLabel').textContent = '已选 ' + Object.keys(photoSelection).length + ' 张';
+  const selectedCount = Object.keys(photoSelection).length;
+  // 把“勾选里有多少是重复项”直接写出来：删除按钮只处理这些，
+  // 否则用户会以为它是“删掉当前所有重复项”。
+  const dupSelected = photoItems.filter(it => it.isDuplicate && photoSelection[it.path]).length;
+  document.getElementById('pageLabel').textContent =
+    '已选 ' + selectedCount + ' 张' + (dupSelected ? '（其中重复 ' + dupSelected + ' 张）' : '');
+  const del = document.getElementById('btnDeleteDup');
+  if (del) del.title = '把已勾选的 ' + dupSelected + ' 张重复项移入 Windows 回收站（可还原）';
 }
 
 // 跳到第 n 页（1 起，越界自动夹到范围内）
@@ -734,12 +890,53 @@ document.getElementById('btnSelectNonDup').addEventListener('click', () => {
   });
   updatePageLabel();
 });
+// “删除重复项”只对勾选项生效，所以需要一个“一次勾上全部重复项”的入口。
+document.getElementById('btnSelectDup').addEventListener('click', () => {
+  photoSelection = {};
+  photoItems.forEach(it => { if (it.isDuplicate) photoSelection[it.path] = true; });
+  document.querySelectorAll('.photo-cell').forEach(c => {
+    const i = parseInt(c.dataset.idx);
+    const on = !!photoSelection[photoItems[i].path];
+    c.classList.toggle('selected', on);
+    c.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  updatePageLabel();
+});
 
-document.getElementById('btnOrganize').addEventListener('click', () => {
+// 目标路径预览：与 Go 侧 BuildTarget 的分流规则一致
+// （重复 → 重复照片/、无日期 → 待修复日期/、按扩展名 → 再下一层），
+// 让确认框里显示的就是文件真正会去的地方。
+async function previewTarget(it, dest, dateFmt, byType) {
+  const sep = dest.indexOf('\\') >= 0 ? '\\' : '/';
+  const parts = [dest.replace(/[\\/]+$/, '')];
+  if (it.isDuplicate) {
+    parts.push('重复照片');
+  } else if (!it.date) {
+    parts.push('待修复日期');
+  } else {
+    let dir = '';
+    try { dir = await window.previewDateFmt(dateFmt, it.date); } catch (e) { dir = ''; }
+    if (dir) parts.push(...dir.split('/'));
+    if (byType) {
+      const m = /\.([^.\\/]+)$/.exec(it.name || '');
+      parts.push(m ? m[1].toLowerCase() : '其他');
+    }
+  }
+  parts.push(it.name || '');
+  return parts.join(sep);
+}
+
+document.getElementById('btnOrganize').addEventListener('click', async () => {
+  const btn = document.getElementById('btnOrganize');
+  // 整理也能取消：按钮在处理中会变成「取消整理」。
+  if (btn.dataset.running === 'true') {
+    window.cancelTask();
+    return;
+  }
   const paths = Object.keys(photoSelection);
   if (paths.length === 0) { alert('请先勾选要整理的照片。'); return; }
-  const dest = document.getElementById('dstPath').value.trim();
-  if (!dest) { alert('请先在上方“输出”选择输出目录。'); return; }
+  const dest = document.getElementById('sorterDst').value.trim();
+  if (!dest) { alert('请先在上方“整理输出”选择输出目录。'); return; }
   const cfg = {
     dest: dest,
     dateFmt: dateFmtInput.value.trim(),
@@ -747,18 +944,46 @@ document.getElementById('btnOrganize').addEventListener('click', () => {
     copy: document.getElementById('sorterCopy').checked,
     paths: paths
   };
-  appendLog('开始整理 ' + paths.length + ' 张到 ' + dest +
+  const byPath = new Map(photoItems.map(it => [it.path, it]));
+  const picked = paths.map(p => byPath.get(p)).filter(Boolean);
+  if (picked.length === 0) { alert('勾选的照片已不在当前列表中，请重新扫描。'); return; }
+  const dups = picked.filter(it => it.isDuplicate).length;
+  const noDate = picked.filter(it => !it.isDuplicate && !it.date).length;
+
+  // 确认框里列出前三条真实目标路径：移动是不可逆的位置变更，必须让人看清去哪。
+  const samples = [];
+  for (const it of picked.slice(0, 3)) {
+    samples.push('  · ' + await previewTarget(it, dest, cfg.dateFmt, cfg.byType));
+  }
+  const lines = [
+    '将把 ' + picked.length + ' 张照片' + (cfg.copy ? '复制到：' : '移动到：'),
+    dest,
+    '',
+    ...samples
+  ];
+  if (picked.length > samples.length) lines.push('  …等共 ' + picked.length + ' 张');
+  if (dups || noDate) {
+    const extra = [];
+    if (dups) extra.push(dups + ' 张重复项归入「重复照片」');
+    if (noDate) extra.push(noDate + ' 张无有效日期归入「待修复日期」');
+    lines.push('', '其中 ' + extra.join('，') + '。');
+  }
+  lines.push('', cfg.copy ? '源文件保留在原处。确认开始？' : '移动后这些文件将从源目录消失。确认开始？');
+  if (!confirm(lines.join('\n'))) return;
+
+  appendLog('开始' + (cfg.copy ? '复制' : '移动') + ' ' + picked.length + ' 张到 ' + dest +
     (cfg.dateFmt ? '（日期目录 ' + cfg.dateFmt + '）' : ''), 'info');
   setProgress(0, '整理中…');
   // 按钮状态由 Go 在参数校验通过后设置，避免校验失败时按钮永久停在“整理中…”。
   window.organizePhotos(JSON.stringify(cfg));
 });
 
-// 整理完成/失败回调：Go 侧返回本次成功移动的路径；复制模式下源文件仍在，保留列表。
-window.onOrganizeDone = function(movedPaths, copyMode) {
+// 整理完成/失败/取消回调：Go 侧返回本次成功移动的路径；复制模式下源文件仍在，保留列表。
+window.onOrganizeDone = function(movedPaths, copyMode, canceled) {
   // 先复位按钮：即使后面重画网格出错，也不能把界面卡在“整理中…”。
   document.getElementById('btnOrganizeText').textContent = '开始整理';
   document.getElementById('btnOrganize').dataset.running = 'false';
+  document.getElementById('btnOrganize').querySelector('use').setAttribute('href', '#i-play');
   if (Array.isArray(movedPaths) && movedPaths.length > 0 && !copyMode) {
     const gone = new Set(movedPaths);
     photoItems = photoItems.filter(it => !gone.has(it.path));
@@ -768,26 +993,29 @@ window.onOrganizeDone = function(movedPaths, copyMode) {
   const pages = pageCount();
   if (photoPage >= pages) photoPage = pages - 1;
   renderPhotoGrid();
-  setProgress(100, photoItems.length ? '已选 ' + Object.keys(photoSelection).length + ' 张' : '整理完成');
+  // 取消时进度条已由 Go 写成“已取消：完成 x/y”，别再覆盖成 0。
+  if (!canceled) {
+    setProgress(100, photoItems.length ? '已选 ' + Object.keys(photoSelection).length + ' 张' : '整理完成');
+  }
 };
 
 document.getElementById('btnDeleteDup').addEventListener('click', async function() {
-  // 分组：按 dupGroup 聚合整组（含保留项），每组保留第一张（扫描顺序）。
-  // Go 侧已为保留项也写入 dupGroup，只按 isDuplicate 分组会漏掉保留项，
-  // 导致每组残留一张重复文件。
-  const groups = {};
-  photoItems.forEach(it => {
-    if (it.dupGroup > 0) (groups[it.dupGroup] = groups[it.dupGroup] || []).push(it);
-  });
-  const toDelete = [];
-  Object.values(groups).forEach(g => {
-    // 优先删明确标为重复的那些；只有它们缺失时才退回“每组保留第一张”，
-    // 免得列表被过滤/重排后把保留原件当成重复删掉。
-    const dups = g.filter(it => it.isDuplicate);
-    (dups.length ? dups : g.slice(1)).forEach(it => toDelete.push(it.path));
-  });
-  if (toDelete.length === 0) { alert('没有可删除的重复项。'); return; }
-  if (!confirm('将把 ' + toDelete.length + ' 张重复照片移入回收站（每组保留第一张），需要时可从回收站还原。确认？')) return;
+  // 只删「已勾选 且 是重复项」的文件：按钮就在“已选 N 张”旁边，
+  // 若忽略勾选状态一次删掉全部重复项，很容易误删用户没打算处理的照片。
+  // 重复组里“保留的那一张”扫描时不会标 isDuplicate，所以永远删不到它。
+  const toDelete = photoItems
+    .filter(it => it.isDuplicate && photoSelection[it.path])
+    .map(it => it.path);
+  if (toDelete.length === 0) {
+    const totalDup = photoItems.filter(it => it.isDuplicate).length;
+    alert(totalDup > 0
+      ? '当前没有勾选任何重复项。可点「仅选重复」一次选中全部 ' + totalDup + ' 张，再删除。'
+      : '当前扫描结果里没有重复项。');
+    return;
+  }
+  if (!confirm('将把已勾选的 ' + toDelete.length + ' 张重复项移入 Windows 回收站。\n'
+    + '每组保留的那一张不会被删；其他已勾选的非重复照片也不受影响。\n'
+    + '需要时可从回收站还原。确认？')) return;
   let done = [];
   try {
     // Go 返回真正移走的路径：失败的项（占用、只读、回收站不可用）要留在灯箱里，
@@ -797,7 +1025,7 @@ document.getElementById('btnDeleteDup').addEventListener('click', async function
     appendLog('删除重复项失败：' + (e && e.message ? e.message : e), 'error');
     return;
   }
-  appendLog('已把 ' + done.length + ' 张重复照片移入回收站', 'success');
+  appendLog('已把 ' + done.length + ' 张重复项移入回收站', 'success');
   if (done.length < toDelete.length) {
     appendLog((toDelete.length - done.length) + ' 张未能移入回收站（可能被占用、只读或回收站不可用），已保留在列表中', 'warn');
   }
@@ -956,7 +1184,7 @@ function collectConfig() {
 
   return {
     srcPaths: srcPaths,
-    dstPath: document.getElementById('dstPath').value,
+    dstPath: document.getElementById('compressDst').value,
     ratio: parseInt(document.getElementById('ratioSlider').value) / 100,
     quality: parseInt(document.getElementById('qualitySlider').value),
     maxDim: parseInt(document.getElementById('maxSlider').value),
@@ -991,6 +1219,11 @@ function collectConfig() {
     audioFormat: document.getElementById('audioFormat').value,
     audioBitrate: parseInt(document.getElementById('audioBitrate').value),
     imageFormat: document.getElementById('imageFormat').value,
+    // 元数据：默认全保留；关掉「保留文件时间」时校准无意义，提交时一并置 false。
+    keepShootInfo: document.getElementById('chkKeepShootInfo').checked,
+    keepFileTimes: document.getElementById('chkKeepFileTimes').checked,
+    useShootTime: document.getElementById('chkKeepFileTimes').checked &&
+      document.getElementById('chkShootTimeFix').checked,
     ffmpegPath: document.getElementById('tool_ffmpeg').value.trim(),
     ffprobePath: document.getElementById('tool_ffprobe').value.trim(),
     dcrawPath: document.getElementById('tool_dcraw').value.trim(),
@@ -1012,6 +1245,9 @@ window.buildSettingsIni = function() {
   kv('overwrite', checked('chkOverwrite'));
   kv('preserve_structure', checked('chkPreserveStructure'));
   kv('output_to_source', checked('chkOutputToSource'));
+  kv('meta_shoot_info', checked('chkKeepShootInfo'));
+  kv('meta_file_times', checked('chkKeepFileTimes'));
+  kv('meta_shoot_fix', checked('chkShootTimeFix'));
   kv('audio_copy', checked('chkAudioCopy'));
   kv('exclude_archive', checked('chkExcludeArchive'));
   kv('exclude_cache', checked('chkExcludeCache'));
@@ -1051,10 +1287,12 @@ window.buildSettingsIni = function() {
   try { paths.push(...JSON.parse(srcEl.dataset.paths || '[]')); } catch (e) {}
   // 用制表符分隔：ini 按行解析，换行会导致后续路径全部丢失。
   kv('sources', paths.join('\t'));
-  kv('dst', document.getElementById('dstPath').value);
+  // 输入输出按模式各存一份：压缩与整理互不覆盖。
+  kv('compress_dst', document.getElementById('compressDst').value);
 
-  // 整理模式设置（输出目录与压缩模式共用 dst，不再单独存一份）
+  // 整理模式设置
   kv('sorter_src', document.getElementById('sorterSrc').value);
+  kv('sorter_dst', document.getElementById('sorterDst').value);
   kv('sorter_datefmt', document.getElementById('sorterDateFmt').value.trim() || '{yyyy}-{mm}');
   kv('sorter_bytype', checked('sorterByType'));
   kv('sorter_copy', checked('sorterCopy'));

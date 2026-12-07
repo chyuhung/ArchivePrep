@@ -144,7 +144,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 				if dstInfo, err := os.Stat(dstFile); err == nil {
 					res.saved = srcInfo.Size() - dstInfo.Size()
 				}
-				if err := copyMetadata(srcFile, dstFile, kindVideo); err != nil {
+				if err := copyMetadata(srcFile, dstFile, kindVideo, cfg); err != nil {
 					reportWarn(rep, err.Error())
 				}
 				res.note = "音频已重新编码（源音频编码不被 MP4 容器支持）"
@@ -162,7 +162,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 	if dstInfo, err := os.Stat(dstFile); err == nil {
 		res.saved = srcInfo.Size() - dstInfo.Size()
 	}
-	if err := copyMetadata(srcFile, dstFile, kindVideo); err != nil {
+	if err := copyMetadata(srcFile, dstFile, kindVideo, cfg); err != nil {
 		reportWarn(rep, err.Error())
 	}
 	return res
@@ -225,7 +225,9 @@ func buildFFmpegArgs(cfg Config, src, dst string) []string {
 		}
 	}
 
-	return append(args, "-progress", "pipe:1", "-nostats", "-map_metadata", "0", "-movflags", "+faststart", dst)
+	args = append(args, "-progress", "pipe:1", "-nostats")
+	args = append(args, mapMetadataArgs(cfg)...)
+	return append(args, "-movflags", "+faststart", dst)
 }
 
 func probeDuration(ctx context.Context, ffprobe, src string) float64 {

@@ -58,7 +58,7 @@ func processRaw(ctx context.Context, srcFile, dstFile string, cfg Config, tools 
 			res.err = eerr
 			return res
 		}
-		if err := copyMetadata(srcFile, dstFile, kindRaw); err != nil {
+		if err := copyMetadata(srcFile, dstFile, kindRaw, cfg); err != nil {
 			reportWarn(rep, err.Error())
 		}
 		// 节省量以"原始 RAW 大小"为基准，而非解码中间文件，避免高估。
@@ -83,7 +83,7 @@ func processRaw(ctx context.Context, srcFile, dstFile string, cfg Config, tools 
 		res.err = eerr
 		return res
 	}
-	if err := copyMetadata(srcFile, dstFile, kindRaw); err != nil {
+	if err := copyMetadata(srcFile, dstFile, kindRaw, cfg); err != nil {
 		reportWarn(rep, err.Error())
 	}
 	res.saved = savedBytes(origSize, dstFile)

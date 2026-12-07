@@ -148,7 +148,16 @@ func exifDateTime(path string) (time.Time, bool) {
 	if len(seg) < 10 {
 		return time.Time{}, false
 	}
-	tiff := seg[10:] // 跳过 FFE1 + 长度(2) + "Exif\0\0"(6)
+	return exifTimeFromTIFF(seg[10:]) // 跳过 FFE1 + 长度(2) + "Exif\0\0"(6)
+}
+
+// exifTimeFromTIFF 从 TIFF 结构解析拍摄时间。JPEG 的 APP1 载荷、
+// RAW/TIFF 的文件头都是同一套 IFD 布局，因此压缩链路可以直接复用。
+// 取 DateTimeOriginal(0x9003) 优先，DateTime(0x0132) 兜底。
+func exifTimeFromTIFF(tiff []byte) (time.Time, bool) {
+	if len(tiff) < 8 {
+		return time.Time{}, false
+	}
 	bo, ok := tiffByteOrder(tiff)
 	if !ok || bo.Uint16(tiff[2:4]) != 0x002A {
 		return time.Time{}, false

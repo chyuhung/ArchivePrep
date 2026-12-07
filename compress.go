@@ -87,6 +87,14 @@ type Config struct {
 	// 图片输出格式：空表示保持源格式；否则转换为指定格式（如 jpg/png/webp）。
 	ImageFormat string
 
+	// 元数据保留策略（界面默认全勾）。
+	// KeepShootInfo：把源文件的 EXIF（拍摄时间、相机、GPS）写进 JPEG 输出；
+	// KeepFileTimes：把源文件的创建/修改/访问时间复制到输出；
+	// UseShootTime：源文件时间明显晚于拍摄时间时，改用拍摄时间（修正“拷贝时间”）。
+	KeepShootInfo bool
+	KeepFileTimes bool
+	UseShootTime  bool
+
 	// 外部工具路径（留空则自动探测）
 	FFmpegPath  string
 	FFprobePath string
@@ -101,6 +109,17 @@ type compiledExclude struct {
 	isRegex bool
 	re      *regexp.Regexp
 	pattern string // 通配符模式（非正则时使用）
+}
+
+// mapMetadataArgs 决定 ffmpeg 是否搬运源文件的全局元数据。
+// 勾选「保留拍摄信息」时用 -map_metadata 0（带上 creation_time、GPS 等）；
+// 关闭时用 -1 明确清空，避免“开关关了元数据还在”的口径不一致。
+// 视频流里的旋转矩阵不受影响（重编码时已按 autorotate 转正）。
+func mapMetadataArgs(cfg Config) []string {
+	if cfg.KeepShootInfo {
+		return []string{"-map_metadata", "0"}
+	}
+	return []string{"-map_metadata", "-1"}
 }
 
 // typeEnabled 判断某媒体类型的大类开关是否被启用（选择性压缩）。
@@ -947,7 +966,7 @@ func processImage(srcFile, dstFile string, cfg Config, rep Reporter, fi os.FileI
 		res.err = err
 		return res
 	}
-	if err := copyMetadata(srcFile, dstFile, kindImage); err != nil {
+	if err := copyMetadata(srcFile, dstFile, kindImage, cfg); err != nil {
 		reportWarn(rep, err.Error())
 	}
 	if fi != nil {

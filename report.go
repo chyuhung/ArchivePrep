@@ -66,7 +66,7 @@ func WriteReport(results []MoveResult, dupGroups [][]PhotoItem, scannedTotal int
 		{"本次整理数量", fmt.Sprintf("%d", moved)},
 		{"重复照片组数", fmt.Sprintf("%d", len(dupGroups))},
 		{"移入“重复照片”文件夹", fmt.Sprintf("%d", dupMoved)},
-		{"无有效日期（待修复）", fmt.Sprintf("%d", noDateCount)},
+		{"移入“待修复日期”文件夹", fmt.Sprintf("%d", noDateCount)},
 	}
 	addRows := func(startRow int, rows [][2]string) int {
 		r := startRow

@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,5 +97,91 @@ func TestSizeFilterInputID(t *testing.T) {
 		if _, ok := sizeFilterInputID(key); ok {
 			t.Fatalf("%s 不该命中分类大小键", key)
 		}
+	}
+}
+
+// recordingWebView 记录 applySettings 写进界面的脚本，用于断言“哪个值落到哪个框”。
+type recordingWebView struct {
+	webview.WebView
+	evals []string
+}
+
+func (r *recordingWebView) Eval(s string) { r.evals = append(r.evals, s) }
+
+func (r *recordingWebView) joined() string { return strings.Join(r.evals, "\n") }
+
+// 压缩输出与整理输出各恢复各的，不能互相覆盖；旧版共用键 dst 只补空缺。
+func TestApplySettingsSplitsDstInputs(t *testing.T) {
+	valJS := func(id, v string) string {
+		return fmt.Sprintf("getElementById('%s').value = %s;", id, jsStr(v))
+	}
+
+	cases := []struct {
+		name  string
+		lines []string
+		wantC string
+		wantS string
+	}{
+		{
+			name:  "两套独立",
+			lines: []string{"compress_dst=D:/out/c", "sorter_dst=E:/out/s"},
+			wantC: "D:/out/c",
+			wantS: "E:/out/s",
+		},
+		{
+			name:  "只有新压缩键时整理留空",
+			lines: []string{"compress_dst=D:/out/c"},
+			wantC: "D:/out/c",
+		},
+		{
+			name:  "旧 dst 同时补两个空位",
+			lines: []string{"dst=F:/old"},
+			wantC: "F:/old",
+			wantS: "F:/old",
+		},
+		{
+			name:  "已有的新键不被旧 dst 覆盖",
+			lines: []string{"dst=F:/old", "compress_dst=D:/keep", "sorter_dst=E:/keep"},
+			wantC: "D:/keep",
+			wantS: "E:/keep",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &recordingWebView{}
+			applySettings(r, strings.Join(tc.lines, "\n")+"\n")
+			got := r.joined()
+			if tc.wantC != "" && !strings.Contains(got, valJS("compressDst", tc.wantC)) {
+				t.Fatalf("压缩输出未恢复为 %q\n%s", tc.wantC, got)
+			}
+			if tc.wantS != "" && !strings.Contains(got, valJS("sorterDst", tc.wantS)) {
+				t.Fatalf("整理输出未恢复为 %q\n%s", tc.wantS, got)
+			}
+			if tc.wantC == "" && strings.Contains(got, "getElementById('compressDst')") {
+				t.Fatalf("压缩输出应为空\n%s", got)
+			}
+			if tc.wantS == "" && strings.Contains(got, "getElementById('sorterDst')") {
+				t.Fatalf("整理输出应为空\n%s", got)
+			}
+		})
+	}
+}
+
+// 三个元数据开关都要能从 settings.ini 恢复，且恢复后重算联动状态。
+func TestApplySettingsMetaOptions(t *testing.T) {
+	r := &recordingWebView{}
+	applySettings(r, "meta_shoot_info=0\nmeta_file_times=1\nmeta_shoot_fix=0\n")
+	got := r.joined()
+	for _, want := range []string{
+		"getElementById('chkKeepShootInfo').checked = 0 == '1'",
+		"getElementById('chkKeepFileTimes').checked = 1 == '1'",
+		"getElementById('chkShootTimeFix').checked = 0 == '1'",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("缺少恢复语句 %q\n%s", want, got)
+		}
+	}
+	if !strings.Contains(got, "syncMetaOptions") {
+		t.Fatalf("恢复后应重算元数据联动\n%s", got)
 	}
 }

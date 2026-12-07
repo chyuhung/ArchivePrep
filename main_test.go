@@ -673,13 +673,20 @@ func TestComputeHashesSizePrefilter(t *testing.T) {
 	}
 }
 
-// 内联后的页面只能包含一份 DOM。
+// 内联后的页面只能包含一份 DOM；两种模式的输入输出各自独立，id 不能重名。
 func TestBuildFullHTMLNoDuplicateIDs(t *testing.T) {
 	html := buildFullHTML()
-	for _, id := range []string{`id="srcPath"`, `id="dstPath"`, `id="btnStart"`} {
+	for _, id := range []string{
+		`id="srcPath"`, `id="compressDst"`, `id="btnBrowseCompressDst"`,
+		`id="sorterSrc"`, `id="sorterDst"`, `id="btnSorterBrowseDst"`,
+		`id="btnStart"`, `id="btnOrganize"`,
+	} {
 		if n := strings.Count(html, id); n != 1 {
 			t.Errorf("%s 出现 %d 次，期望 1", id, n)
 		}
+	}
+	if strings.Contains(html, `id="dstPath"`) {
+		t.Error("旧的共用输出目录 dstPath 应已拆分为 compressDst / sorterDst")
 	}
 	if strings.Contains(html, `<script src="app.js"></script>`) || strings.Contains(html, `<link rel="stylesheet"`) {
 		t.Fatal("外部 CSS/JS 引用未被内联")
@@ -952,5 +959,34 @@ func TestValidatePerKindSizeRange(t *testing.T) {
 	ok.ImageMinSize, ok.ImageMaxSize = 5, 10
 	if err := ok.validate(); err != nil {
 		t.Fatalf("合法区间被拒: %v", err)
+	}
+}
+
+// 设置的键名必须按模式分开存：压缩走 compress_dst，整理走 sorter_dst。
+// 两个输入框各自独立，才能保证切换模式时不互相覆盖。
+func TestSettingsKeysSplitByMode(t *testing.T) {
+	html := buildFullHTML()
+	for _, key := range []string{"kv('compress_dst'", "kv('sorter_dst'"} {
+		if !strings.Contains(html, key) {
+			t.Errorf("设置里缺少分模式的输出目录键：%s", key)
+		}
+	}
+	if strings.Contains(html, "kv('dst'") {
+		t.Error("仍在写旧的共用 dst 键，压缩与整理会互相覆盖")
+	}
+}
+
+// 元数据的三个开关必须同时出现在界面、提交配置与 settings.ini 里，
+// 少一处就会出现“勾了但不生效”或“重启后勾选丢失”。
+func TestMetaOptionWiring(t *testing.T) {
+	html := buildFullHTML()
+	for _, want := range []string{
+		`id="chkKeepShootInfo"`, `id="chkKeepFileTimes"`, `id="chkShootTimeFix"`,
+		"keepShootInfo:", "keepFileTimes:", "useShootTime:",
+		"kv('meta_shoot_info'", "kv('meta_file_times'", "kv('meta_shoot_fix'",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("缺少 %s", want)
+		}
 	}
 }

@@ -9,27 +9,92 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// copyMetadata 把源文件的人文属性尽量带到输出文件：
+// copyMetadata 按 cfg 的元数据策略把源文件的人文属性带到输出文件：
+//   - 拍摄信息：JPEG 输出的 EXIF（拍摄时间、相机、GPS、MakerNote）
 //   - 文件系统时间（创建/修改/访问）
-//   - JPEG 输出的 EXIF（拍摄时间、GPS、机型等）
 //
-// 返回错误以便调用方记录（时间戳复制失败会导致后续重扫日期错乱）。
-func copyMetadata(src, dst string, kind mediaKind) error {
-	ext := strings.ToLower(filepath.Ext(dst))
-	if ext == ".jpg" || ext == ".jpeg" {
+// 时间判定策略（“始终保留真实拍摄时间和创建时间”）：
+//  1. 拍摄时间取 EXIF DateTimeOriginal，其次 DateTime；解析不出就是没有；
+//  2. 默认把源文件的三类时间原样写到输出——压缩不会把创建时间刷成“现在”；
+//  3. 勾选「用拍摄时间校准」时，若源文件修改时间比拍摄时间晚 24 小时以上
+//     （典型：从手机/网盘拷来，文件时间＝拷贝/同步时间），三者改用拍摄时间；
+//     相差在 24 小时内视为“本来就是拍摄时间”，保持原值，避免时区误伤；
+//  4. 两项时间策略都关闭时不动输出时间，输出保持创建时刻。
+func copyMetadata(src, dst string, kind mediaKind, cfg Config) error {
+	var errs []error
+
+	// 只有需要写 EXIF 或校准时间时才解析拍摄时间（RAW 会多读一次文件头）。
+	shoot, hasShoot := time.Time{}, false
+	if cfg.KeepShootInfo || cfg.UseShootTime {
+		shoot, hasShoot = shootTimeOf(src, kind)
+	}
+
+	// EXIF 必须先写：injectJPEGExifFile 会重写整个目标文件，
+	// 之后设置的文件时间才不会被这次重写冲掉。
+	if cfg.KeepShootInfo && isJPEGPath(dst) {
 		if seg := sourceEXIF(src, kind); len(seg) > 0 {
 			seg = setEXIFOrientation(seg, 1)
-			_ = injectJPEGExifFile(dst, seg)
+			if err := injectJPEGExifFile(dst, seg); err != nil {
+				errs = append(errs, fmt.Errorf("写入 EXIF 失败: %w", err))
+			}
 		}
 	}
-	// WebP 输出暂不支持 EXIF 注入（gowebp 库未暴露 EXIF chunk 写入接口），
-	// 此处仅复制文件时间；选择 WebP 输出时 EXIF 会丢失。
-	if err := copyFileTimes(src, dst); err != nil {
-		return fmt.Errorf("复制文件时间失败: %w", err)
+
+	if cfg.KeepFileTimes || cfg.UseShootTime {
+		ft, err := readFileTimes(src)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("读取文件时间失败: %w", err))
+			return errors.Join(errs...)
+		}
+		if cfg.UseShootTime && hasShoot && shootCorrectsFileTime(ft.Modify, shoot) {
+			ft = fileTimes{Create: shoot, Access: shoot, Modify: shoot}
+		} else if !cfg.KeepFileTimes {
+			// 不保留源时间、也不需要校准：让输出保持自己的创建时刻。
+			return errors.Join(errs...)
+		}
+		if err := writeFileTimes(dst, ft); err != nil {
+			errs = append(errs, fmt.Errorf("写入文件时间失败: %w", err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// shootTimeSkew 是「文件时间明显晚于拍摄时间」的判定阈值。
+// 相机直出或已归档过的照片，两个时间通常相差几秒到几分钟；
+// 跨天就说明文件时间来自拷贝/同步，而不是拍摄那一刻。
+const shootTimeSkew = 24 * time.Hour
+
+// shootCorrectsFileTime 判断是否该用拍摄时间覆盖文件时间。
+// 只在“文件时间明显更晚”时覆盖；文件时间更早（多为时区/时钟偏差）
+// 保持原样，避免把本来正确的时间改坏。
+func shootCorrectsFileTime(fileTime, shoot time.Time) bool {
+	if !validDate(shoot) || fileTime.IsZero() {
+		return false
+	}
+	return fileTime.Sub(shoot) > shootTimeSkew
+}
+
+// shootTimeOf 解析源文件的拍摄时间：JPEG 取 EXIF APP1，
+// RAW/TIFF 取 IFD0 或 ExifIFD 的 DateTimeOriginal / DateTime。
+// 没有 EXIF 或日期非法（如 1970）时返回 false，由调用方回落到文件时间。
+func shootTimeOf(src string, kind mediaKind) (time.Time, bool) {
+	seg := sourceEXIF(src, kind)
+	if len(seg) < 10 {
+		return time.Time{}, false
+	}
+	t, ok := exifTimeFromTIFF(seg[10:]) // 跳过 FFE1 + 长度(2) + "Exif\0\0"(6)
+	if !ok || !validDate(t) {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+func isJPEGPath(p string) bool {
+	ext := strings.ToLower(filepath.Ext(p))
+	return ext == ".jpg" || ext == ".jpeg"
 }
 
 // injectJPEGExifFile 把 seg 插入 JPEG 文件：流式重写，避免整文件读入内存。
@@ -111,7 +176,12 @@ func sourceEXIF(src string, kind mediaKind) []byte {
 	}
 	switch kind {
 	case kindImage:
-		return jpegExifSegment(head)
+		if seg := jpegExifSegment(head); len(seg) > 0 {
+			return seg
+		}
+		// TIFF/BMP 之外的 TIFF 家族（.tif/.tiff）：文件头本身就是 IFD 结构，
+		// 转成 APP1 后可以注入 JPEG 输出，否则 TIFF 源的拍摄时间会丢。
+		return extractTIFFExif(head)
 	case kindRaw:
 		// 优先从 RAW 自身的 TIFF IFD 结构读取 EXIF（如 Sony ARW 的内嵌预览
 		// 往往不含 EXIF APP1，只能从主 IFD0/ExifIFD 提取）。

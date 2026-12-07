@@ -16,7 +16,7 @@ const duplicateDir = "重复照片"
 // 无任何可用日期的照片单独存放，便于人工修复日期属性后重新整理。
 const noDateDir = "待修复日期"
 
-// defaultDatePattern 默认按“年-月”归档，例如 2026-10。
+// defaultDatePattern 默认按「年-月」归档，例如 2026-12。
 const defaultDatePattern = "{yyyy}-{mm}"
 
 // legacyDatePresets 兼容旧版设置文件里保存的示例式取值。
@@ -29,9 +29,32 @@ var legacyDatePresets = map[string]string{
 	"2026/01/15": "{yyyy}/{mm}/{dd}",
 }
 
-// datePlaceholderRe 匹配 {yyyy} {yy} {mm} {m} {dd} {d}，大小写不敏感。
-// 用花括号是刻意的：格式里其它文字（如“照片”“2026”）不会被误当成占位符。
-var datePlaceholderRe = regexp.MustCompile(`\{(?i:yyyy|yy|mm|m|dd|d)\}`)
+// 归档目录模板支持的占位符（花括号包裹、大小写不敏感）。
+// 花括号之外的文字原样保留，所以「照片-{yyyy}」「{yyyy}年{mm}月」也是合法模板。
+var knownPlaceholders = map[string]bool{
+	"yyyy": true, "yy": true, // 2026 / 26
+	"mm": true, "m": true, // 12 / 12
+	"mon": true, "month": true, // Dec / December
+	"dd": true, "d": true, // 07 / 7
+	"hh": true, "nn": true, "ss": true, // 时 / 分 / 秒
+	"q": true, "qq": true, // 4 / Q4
+	"ww": true, "w": true, // ISO 周 49 / 49
+	"weekday": true, // 周一 … 周日
+}
+
+// datePlaceholderRe 只匹配白名单内的占位符。长名写在前面，
+// 否则 {ww} 会被 {w} 抢先吃掉、{month} 会被 {mon} 抢先吃掉。
+var datePlaceholderRe = regexp.MustCompile(`\{(?i:yyyy|yy|month|mon|mm|m|dd|d|hh|nn|ss|qq|q|ww|w|weekday)\}`)
+
+// anyPlaceholderRe 匹配任意花括号片段，用来找出用户写错/记混的占位符。
+var anyPlaceholderRe = regexp.MustCompile(`\{[^{}]*\}`)
+
+var monthNamesEN = [12]string{
+	"January", "February", "March", "April", "May", "June",
+	"July", "August", "September", "October", "November", "December",
+}
+
+var weekdayNamesZH = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
 // normalizeDatePattern 规整用户输入的日期目录格式，空值回退到默认年月。
 func normalizeDatePattern(p string) string {
@@ -45,7 +68,7 @@ func normalizeDatePattern(p string) string {
 	return p
 }
 
-// formatDateDir 按占位符渲染日期目录："{yyyy}/{mm}" -> 2026/10。
+// formatDateDir 按占位符渲染日期目录："{yyyy}/{mm}" -> 2026/12。
 // 未识别的占位符原样保留，便于用户看见自己写错了哪个。
 func formatDateDir(t time.Time, pattern string) string {
 	return datePlaceholderRe.ReplaceAllStringFunc(normalizeDatePattern(pattern), func(tok string) string {
@@ -58,14 +81,95 @@ func formatDateDir(t time.Time, pattern string) string {
 			return fmt.Sprintf("%02d", int(t.Month()))
 		case "m":
 			return strconv.Itoa(int(t.Month()))
+		case "mon":
+			return monthNamesEN[t.Month()-1][:3]
+		case "month":
+			return monthNamesEN[t.Month()-1]
 		case "dd":
 			return fmt.Sprintf("%02d", t.Day())
 		case "d":
 			return strconv.Itoa(t.Day())
+		case "hh":
+			return fmt.Sprintf("%02d", t.Hour())
+		case "nn":
+			return fmt.Sprintf("%02d", t.Minute())
+		case "ss":
+			return fmt.Sprintf("%02d", t.Second())
+		case "q":
+			return strconv.Itoa(quarterOf(t))
+		case "qq":
+			return "Q" + strconv.Itoa(quarterOf(t))
+		case "ww":
+			_, week := t.ISOWeek()
+			return fmt.Sprintf("%02d", week)
+		case "w":
+			_, week := t.ISOWeek()
+			return strconv.Itoa(week)
+		case "weekday":
+			return weekdayNamesZH[int(t.Weekday())]
 		}
 		return tok
 	})
 }
+
+func quarterOf(t time.Time) int {
+	return (int(t.Month())-1)/3 + 1
+}
+
+// unknownPlaceholders 找出花括号里不在白名单的占位符，用于界面提示。
+func unknownPlaceholders(p string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, tok := range anyPlaceholderRe.FindAllString(p, -1) {
+		inner := strings.ToLower(strings.TrimSpace(tok[1 : len(tok)-1]))
+		if knownPlaceholders[inner] || seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		out = append(out, tok)
+	}
+	return out
+}
+
+// dateFmtInfo 是给界面用的模板体检结果。Dir 与 BuildTarget 走的是同一套渲染与清洗，
+// 所以预览里看到什么，落盘就是什么。
+type dateFmtInfo struct {
+	Dir       string   `json:"dir"`       // 渲染后的相对目录，用 / 分隔
+	Segments  []string `json:"segments"`  // 逐层目录名（已按 Windows 规范修正）
+	Unknown   []string `json:"unknown"`   // 写错的占位符，原样回显
+	Fallback  bool     `json:"fallback"`  // 整段非法，已退回默认年-月
+	Empty     bool     `json:"empty"`     // 没有任何占位符，照片会全部同级
+	Sanitized bool     `json:"sanitized"` // 含非法字符或超长，已按命名规范修正
+}
+
+// inspectDateFmt 用一张照片的日期试渲染模板，并把命名规范上的问题一并报给界面。
+// date 为空或非法时用今天。
+func inspectDateFmt(pattern, date string) dateFmtInfo {
+	t := time.Now()
+	if dt, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(date), time.Local); err == nil {
+		t = dt
+	}
+	p := normalizeDatePattern(pattern)
+	segs, changed := splitDateDirSegments(formatDateDir(t, p))
+	info := dateFmtInfo{
+		Unknown:   unknownPlaceholders(p),
+		Empty:     !datePlaceholderRe.MatchString(p),
+		Sanitized: changed,
+	}
+	if len(segs) == 0 {
+		// 与 BuildTarget 一致：整段非法时退回默认年月。
+		info.Fallback = true
+		info.Sanitized = false
+		segs = dateDirSegments(formatDateDir(t, defaultDatePattern))
+	}
+	info.Segments = segs
+	info.Dir = strings.Join(segs, "/")
+	return info
+}
+
+// maxDirSegmentRunes 单层目录名的上限。Windows 单段上限是 255 个字符，
+// 这里留出余量给文件名和上层目录，避免整条路径撞 MAX_PATH。
+const maxDirSegmentRunes = 120
 
 // windowsReservedNames 是 Windows 不允许的文件/目录名（不区分大小写）。
 var windowsReservedNames = map[string]bool{
@@ -76,12 +180,26 @@ var windowsReservedNames = map[string]bool{
 	"lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
 }
 
-// dateDirSegments 把渲染结果按 / 与 \ 切成目录层级，并剔除空段、"."、".."
-// 和 Windows 非法字符：自定义格式不能把照片写到目标目录之外。
-func dateDirSegments(s string) []string {
+// isWindowsReservedName 判断目录名是否撞上保留设备名。
+// Windows 连 "CON.txt" 这种带扩展名的写法也拒绝，所以要比到第一个点之前。
+func isWindowsReservedName(seg string) bool {
+	base := seg
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	return windowsReservedNames[strings.ToLower(strings.TrimSpace(base))]
+}
+
+// splitDateDirSegments 把渲染结果按 / 与 \ 切成目录层级，并就地修正成合法目录名：
+// 剔除空段、"."、".."，替换 Windows 非法字符，去掉结尾的空格与点，
+// 截断超长段，避开保留设备名。返回值 changed 表示"用户写的内容被改过"，
+// 用于界面提示，避免预览与实际落盘不一致时让人困惑。
+// 这些修正同时保证自定义格式不能把照片写到目标目录之外。
+func splitDateDirSegments(s string) (segs []string, changed bool) {
 	raw := strings.FieldsFunc(s, func(r rune) bool { return r == '/' || r == '\\' })
 	out := make([]string, 0, len(raw))
 	for _, seg := range raw {
+		orig := seg
 		seg = strings.Map(func(r rune) rune {
 			switch r {
 			case '<', '>', ':', '"', '|', '?', '*':
@@ -94,16 +212,28 @@ func dateDirSegments(s string) []string {
 		}, seg)
 		// Windows 不允许目录名以空格或点结尾。
 		seg = strings.TrimRight(strings.TrimSpace(seg), ".")
+		if r := []rune(seg); len(r) > maxDirSegmentRunes {
+			seg = strings.TrimRight(string(r[:maxDirSegmentRunes]), " .")
+		}
 		if seg == "" {
 			continue
 		}
-		// Windows 保留设备名（CON/PRN/AUX/NUL/COM1..9/LPT1..9）不能用作目录名。
-		if windowsReservedNames[strings.ToLower(seg)] {
+		// 保留设备名（CON/PRN/AUX/NUL/COM1..9/LPT1..9）不能用作目录名。
+		if isWindowsReservedName(seg) {
 			seg = seg + "_"
+		}
+		if seg != orig {
+			changed = true
 		}
 		out = append(out, seg)
 	}
-	return out
+	return out, changed
+}
+
+// dateDirSegments 只要清洗后的层级，忽略"是否被修正"。
+func dateDirSegments(s string) []string {
+	segs, _ := splitDateDirSegments(s)
+	return segs
 }
 
 // BuildTarget 计算单张照片的目标路径：目标/日期目录/文件名。
@@ -200,9 +330,25 @@ func ExecuteMoves(plan []MoveResult, copy bool, progress func(done, total int)) 
 // ExecuteMovesWithFailures 与 ExecuteMoves 相同，但额外返回失败项，
 // 便于界面明确告知用户哪些文件没有整理成功（原实现静默跳过）。
 func ExecuteMovesWithFailures(plan []MoveResult, copy bool, progress func(done, total int)) ([]MoveResult, []MoveResult) {
-	results := make([]MoveResult, 0, len(plan))
-	failures := make([]MoveResult, 0)
+	results, failures, _ := executeMoves(plan, copy, progress, nil)
+	return results, failures
+}
+
+// ExecuteMovesWithCancel 与 ExecuteMovesWithFailures 相同，但会在每个文件前
+// 询问 canceled：批量移动几百张时，用户需要一个能停下来的入口。
+// 已处理的文件不会回滚（它们已经在新位置），stopped 表示是否提前结束。
+func ExecuteMovesWithCancel(plan []MoveResult, copy bool, progress func(done, total int), canceled func() bool) (results, failures []MoveResult, stopped bool) {
+	return executeMoves(plan, copy, progress, canceled)
+}
+
+func executeMoves(plan []MoveResult, copy bool, progress func(done, total int), canceled func() bool) (results, failures []MoveResult, stopped bool) {
+	results = make([]MoveResult, 0, len(plan))
+	failures = make([]MoveResult, 0)
 	for i, r := range plan {
+		if canceled != nil && canceled() {
+			stopped = true
+			break
+		}
 		var err error
 		if err = os.MkdirAll(filepath.Dir(r.Target), 0o755); err == nil {
 			if copy {
@@ -220,7 +366,7 @@ func ExecuteMovesWithFailures(plan []MoveResult, copy bool, progress func(done, 
 			progress(i+1, len(plan))
 		}
 	}
-	return results, failures
+	return results, failures, stopped
 }
 
 func moveFile(src, dst string) error {
