@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KarpelesLab/gowebp"
 	"github.com/disintegration/imaging"
 )
 
@@ -23,17 +22,24 @@ func TestKindOf(t *testing.T) {
 		"a.JPG":  kindImage,
 		"b.jpeg": kindImage,
 		"c.png":  kindImage,
-		"d.tiff": kindImage,
 		"x.arw":  kindRaw,
 		"y.CR3":  kindRaw,
 		"z.nef":  kindRaw,
 		"m.mp4":  kindVideo,
 		"n.AVI":  kindVideo,
 		"o.mkv":  kindVideo,
-		"r.mp3":  kindAudio,
-		"s.M4A":  kindAudio,
-		"t.flac": kindAudio,
-		"u.wav":  kindAudio,
+		"h.heic": kindImage,
+		"i.avif": kindImage,
+		// 压缩范围外的后缀：一律按未知类型处理，不进入流程。
+		"r.mp3":  kindUnknown,
+		"s.M4A":  kindUnknown,
+		"t.flac": kindUnknown,
+		"u.wav":  kindUnknown,
+		"g.gif":  kindUnknown,
+		"b.bmp":  kindUnknown,
+		"j.jxl":  kindUnknown,
+		"w.webp": kindUnknown,
+		"d.tiff": kindUnknown,
 		"p.txt":  kindUnknown,
 		"q":      kindUnknown,
 	}
@@ -140,7 +146,7 @@ func TestExtractEmbeddedJPEGFile(t *testing.T) {
 }
 
 func TestBuildFFmpegArgs(t *testing.T) {
-	cfg := Config{MaxDim: 1280, VideoCRF: 20, VideoPreset: "fast"}
+	cfg := Config{VideoMaxDim: 1280, VideoCRF: 20, VideoPreset: "fast"}
 	args := buildFFmpegArgs(cfg, "in.avi", "out.mp4")
 
 	if args[len(args)-1] != "out.mp4" {
@@ -155,22 +161,20 @@ func TestBuildFFmpegArgs(t *testing.T) {
 			t.Errorf("args missing %q, got:\n%s", want, joined)
 		}
 	}
+	// 图片的最长边不能顺带缩放视频：两者是两个独立参数。
+	cfg2 := Config{MaxDim: 1280, VideoCRF: 23}
+	if got := strings.Join(buildFFmpegArgs(cfg2, "in.mp4", "out.mp4"), "\n"); contains(got, "scale=") {
+		t.Errorf("图片 MaxDim 不应影响视频，got:\n%s", got)
+	}
 }
 
-// 视频压缩时音频码率应使用 cfg.AudioBitrate 而非硬编码 128k。
-func TestBuildFFmpegArgsUsesAudioBitrate(t *testing.T) {
-	cfg := Config{VideoCRF: 23, AudioBitrate: 256}
-	args := buildFFmpegArgs(cfg, "in.mp4", "out.mp4")
+// 视频的音轨固定 128k：视频里的声音不是本次要调的变量，
+// 界面上也没有对应旋钮，避免出现“设了没用”的假参数。
+func TestBuildFFmpegArgsFixedAudioBitrate(t *testing.T) {
+	args := buildFFmpegArgs(Config{VideoCRF: 23}, "in.mp4", "out.mp4")
 	joined := strings.Join(args, "\n")
-	if !contains(joined, "-b:a\n256k") {
-		t.Errorf("视频音频码率应使用 AudioBitrate=256k，got:\n%s", joined)
-	}
-	// 未指定码率时回退到 128k
-	cfg2 := Config{VideoCRF: 23}
-	args2 := buildFFmpegArgs(cfg2, "in.mp4", "out.mp4")
-	joined2 := strings.Join(args2, "\n")
-	if !contains(joined2, "-b:a\n128k") {
-		t.Errorf("未指定码率应回退 128k，got:\n%s", joined2)
+	if !contains(joined, "-b:a\n128k") {
+		t.Errorf("视频音轨应固定 128k，got:\n%s", joined)
 	}
 }
 
@@ -205,13 +209,13 @@ func TestAudioCopyUnsupported(t *testing.T) {
 	}
 }
 func TestExcludeWithoutFFmpeg(t *testing.T) {
-	cfg := Config{EnableImage: true, EnableVideo: true, EnableAudio: true}
+	cfg := Config{EnableImage: true, EnableVideo: true}
 	msgs := excludeWithoutFFmpeg(&cfg, Tools{})
-	if len(msgs) != 2 {
-		t.Fatalf("提示条数 = %d, want 2: %v", len(msgs), msgs)
+	if len(msgs) != 1 {
+		t.Fatalf("提示条数 = %d, want 1: %v", len(msgs), msgs)
 	}
-	if cfg.EnableVideo || cfg.EnableAudio {
-		t.Fatalf("缺 ffmpeg 时视频/音频应从本次任务剔除: %+v", cfg)
+	if cfg.EnableVideo {
+		t.Fatalf("缺 ffmpeg 时视频应从本次任务剔除: %+v", cfg)
 	}
 	if !cfg.EnableImage {
 		t.Fatal("图片类型不应受影响")
@@ -226,32 +230,29 @@ func TestExcludeWithoutFFmpeg(t *testing.T) {
 
 func TestExtAllowedMiscFallback(t *testing.T) {
 	// 界面上没有“其他”复选框：内置但未单独列出的后缀，应跟随所属大类放行。
-	on := Config{EnableVideo: true, EnabledExts: map[string]bool{".mp4": true}}
-	for _, ext := range []string{".mxf", ".vob", ".divx", ".ogv"} {
+	on := Config{EnableRaw: true, EnabledExts: map[string]bool{".arw": true}}
+	for _, ext := range []string{".x3f", ".fff", ".k25"} {
 		if !on.extAllowed(ext) {
-			t.Errorf("%s 应作为「其他」跟随视频大类放行", ext)
+			t.Errorf("%s 应作为「其他」跟随 RAW 大类放行", ext)
 		}
 	}
-	if on.extAllowed(".mp4") == false {
-		t.Fatal(".mp4 已勾选，应放行")
+	if !on.extAllowed(".arw") {
+		t.Fatal(".arw 已勾选，应放行")
 	}
 	// 具名但未勾选的后缀不能被“其他”规则带进来。
-	if on.extAllowed(".mov") {
-		t.Error(".mov 未勾选时不应处理")
+	if on.extAllowed(".cr2") {
+		t.Error(".cr2 未勾选时不应处理")
 	}
 	// 大类关闭时，「其他」也要一并拦住。
-	off := Config{EnableVideo: false, EnabledExts: map[string]bool{".mp4": true}}
-	if off.extAllowed(".mxf") {
-		t.Error("视频大类已关闭，.mxf 不应处理")
+	off := Config{EnableRaw: false, EnabledExts: map[string]bool{".arw": true}}
+	if off.extAllowed(".x3f") {
+		t.Error("RAW 大类已关闭，.x3f 不应处理")
 	}
-	// 音频与 RAW 同样适用。
-	aud := Config{EnableAudio: true, EnabledExts: map[string]bool{".mp3": true}}
-	if !aud.extAllowed(".ape") {
-		t.Error(".ape 应作为「其他」跟随音频大类放行")
-	}
-	raw := Config{EnableRaw: true, EnabledExts: map[string]bool{".arw": true}}
-	if !raw.extAllowed(".x3f") {
-		t.Error(".x3f 应作为「其他」跟随 RAW 大类放行")
+	// 视频范围已收敛到主流容器，不再有“其他”兜底：未列出的后缀按未知类型跳过。
+	for _, ext := range []string{".wmv", ".flv", ".rmvb", ".mpg", ".ts", ".3gp"} {
+		if got := kindOf(ext); got != kindUnknown {
+			t.Errorf("%s = %v，应视为未知类型", ext, got)
+		}
 	}
 }
 
@@ -557,88 +558,6 @@ func TestCompressImagePreservesMetadata(t *testing.T) {
 	}
 }
 
-func TestBuildAudioArgs(t *testing.T) {
-	args, err := buildAudioArgs(Config{AudioFormat: "mp3", AudioBitrate: 192}, "in.wav", "out.mp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if args[len(args)-1] != "out.mp3" {
-		t.Fatalf("last arg = %q, want out.mp3", args[len(args)-1])
-	}
-	joined := strings.Join(args, "\n")
-	for _, want := range []string{"libmp3lame", "-b:a\n192k", "-vn"} {
-		if !contains(joined, want) {
-			t.Errorf("args missing %q, got:\n%s", want, joined)
-		}
-	}
-
-	lossless, err := buildAudioArgs(Config{AudioFormat: "flac", AudioBitrate: 320}, "in.wav", "out.flac")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(strings.Join(lossless, "\n"), "-b:a") {
-		t.Fatal("lossless flac should ignore bitrate")
-	}
-
-	if _, err := buildAudioArgs(Config{AudioFormat: "mp4"}, "a.wav", "b.mp4"); err == nil {
-		t.Fatal("unsupported audio format should error")
-	}
-
-	def, err := buildAudioArgs(Config{}, "in.wav", "out.mp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(def, "\n"), "libmp3lame") {
-		t.Fatal("empty format should default to mp3")
-	}
-}
-
-func TestAudioEndToEnd(t *testing.T) {
-	tools := DiscoverTools()
-	if !tools.HasFFmpeg() {
-		t.Skip("ffmpeg 不可用，跳过音频端到端测试")
-	}
-
-	dir := t.TempDir()
-	srcDir := filepath.Join(dir, "src")
-	if err := os.MkdirAll(srcDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	in := filepath.Join(srcDir, "tone.wav")
-	gen := exec.Command(tools.FFmpeg,
-		"-hide_banner", "-loglevel", "error", "-y",
-		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-		in)
-	hideConsole(gen)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Fatalf("生成测试音频失败: %v\n%s", err, out)
-	}
-
-	dst := filepath.Join(dir, "out")
-	cfg := Config{
-		SrcPaths: []string{srcDir}, DstPath: dst,
-		Ratio: 1, Quality: 80, Workers: 1, Recursive: true,
-		EnableAudio: true, AudioFormat: "mp3", AudioBitrate: 128,
-	}
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-	rep := &testReporter{}
-	if err := compressImage(context.Background(), cfg, rep); err != nil {
-		t.Fatal(err)
-	}
-	if rep.stats.OK != 1 {
-		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
-	}
-	fi, err := os.Stat(filepath.Join(dst, "tone.mp3"))
-	if err != nil {
-		t.Fatalf("missing audio output: %v", err)
-	}
-	if fi.Size() == 0 {
-		t.Fatal("audio output is empty")
-	}
-}
-
 func TestImageFormatConversion(t *testing.T) {
 	src := t.TempDir()
 	writeTestImage(t, filepath.Join(src, "a.png"))
@@ -669,99 +588,6 @@ func TestImageFormatConversion(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 40 || b.Dy() != 30 {
 		t.Fatalf("尺寸 = %v, want 40x30", b)
-	}
-}
-
-func TestImageFormatWebPOutput(t *testing.T) {
-	src := t.TempDir()
-	writeTestImage(t, filepath.Join(src, "a.png"))
-	dst := filepath.Join(t.TempDir(), "out")
-
-	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80,
-		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "webp"}
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-	rep := &testReporter{}
-	if err := compressImage(context.Background(), cfg, rep); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(dst, "a.webp")
-	fi, err := os.Stat(out)
-	if err != nil {
-		t.Fatalf("missing webp output: %v", err)
-	}
-	if fi.Size() == 0 {
-		t.Fatal("webp output is empty")
-	}
-	// 借助已注册的 golang.org/x/image/webp 解码器读回。
-	img, err := imaging.Open(out)
-	if err != nil {
-		t.Fatalf("解码 webp 输出失败: %v", err)
-	}
-	if b := img.Bounds(); b.Dx() != 40 || b.Dy() != 30 {
-		t.Fatalf("尺寸 = %v, want 40x30", b)
-	}
-}
-
-func TestWebPOutputFromJPEG(t *testing.T) {
-	src := t.TempDir()
-	writeTestImage(t, filepath.Join(src, "photo.jpg")) // JPEG 解码为 *image.YCbCr
-	dst := filepath.Join(t.TempDir(), "out")
-
-	cfg := Config{SrcPaths: []string{src}, DstPath: dst, Ratio: 1, Quality: 80,
-		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "webp"}
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-	rep := &testReporter{}
-	if err := compressImage(context.Background(), cfg, rep); err != nil {
-		t.Fatal(err)
-	}
-	if rep.stats.OK != 1 {
-		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
-	}
-	out := filepath.Join(dst, "photo.webp")
-	if fi, err := os.Stat(out); err != nil {
-		t.Fatalf("missing webp output: %v", err)
-	} else if fi.Size() == 0 {
-		t.Fatal("webp output is empty")
-	}
-	if _, err := imaging.Open(out); err != nil {
-		t.Fatalf("解码 webp 输出失败: %v", err)
-	}
-}
-
-func TestWebPInputConversion(t *testing.T) {
-	dir := t.TempDir()
-	srcDir := filepath.Join(dir, "src")
-	if err := os.MkdirAll(srcDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if err := gowebp.Encode(&buf, imaging.New(24, 18, color.NRGBA{R: 20, G: 160, B: 90, A: 255}),
-		&gowebp.Options{Lossy: true, Quality: 80}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(srcDir, "pic.webp"), buf.Bytes(), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	dst := filepath.Join(dir, "out")
-	cfg := Config{SrcPaths: []string{srcDir}, DstPath: dst, Ratio: 1, Quality: 80,
-		Workers: 1, Recursive: true, EnableImage: true, ImageFormat: "png"}
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-	rep := &testReporter{}
-	if err := compressImage(context.Background(), cfg, rep); err != nil {
-		t.Fatal(err)
-	}
-	if rep.stats.OK != 1 {
-		t.Fatalf("ok=%d failed=%d, want 1 ok", rep.stats.OK, rep.stats.Failed)
-	}
-	if _, err := os.Stat(filepath.Join(dst, "pic.png")); err != nil {
-		t.Fatalf("missing png output: %v", err)
 	}
 }
 
@@ -965,20 +791,5 @@ func TestMapMetadataArgs(t *testing.T) {
 	off := buildFFmpegArgs(Config{}, "in.mp4", "out.mp4")
 	if !hasPair(off, "-map_metadata", "-1") {
 		t.Fatalf("关闭保留时应清空元数据: %v", off)
-	}
-
-	audioOn, err := buildAudioArgs(Config{AudioFormat: "mp3", KeepShootInfo: true}, "a.wav", "b.mp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasPair(audioOn, "-map_metadata", "0") {
-		t.Fatalf("音频缺少 -map_metadata 0: %v", audioOn)
-	}
-	audioOff, err := buildAudioArgs(Config{AudioFormat: "mp3"}, "a.wav", "b.mp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasPair(audioOff, "-map_metadata", "-1") {
-		t.Fatalf("音频关闭保留时应清空元数据: %v", audioOff)
 	}
 }

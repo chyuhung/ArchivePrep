@@ -181,7 +181,19 @@ func sourceEXIF(src string, kind mediaKind) []byte {
 		}
 		// TIFF/BMP 之外的 TIFF 家族（.tif/.tiff）：文件头本身就是 IFD 结构，
 		// 转成 APP1 后可以注入 JPEG 输出，否则 TIFF 源的拍摄时间会丢。
-		return extractTIFFExif(head)
+		if seg := extractTIFFExif(head); len(seg) > 0 {
+			return seg
+		}
+		// HEIC/HEIF/AVIF 把 EXIF 存成容器里的独立 item（裸 TIFF），
+		// 没有 JPEG 的 "Exif\0\0" 前缀，需要先定位 TIFF 起点。
+		if isExtStillPath(src) {
+			for _, blk := range tiffBlocksIn(head) {
+				if seg := extractTIFFExif(blk); len(seg) > 0 {
+					return seg
+				}
+			}
+		}
+		return nil
 	case kindRaw:
 		// 优先从 RAW 自身的 TIFF IFD 结构读取 EXIF（如 Sony ARW 的内嵌预览
 		// 往往不含 EXIF APP1，只能从主 IFD0/ExifIFD 提取）。
@@ -556,6 +568,33 @@ func extractTIFFExif(data []byte) []byte {
 		return seg
 	}
 	return structuredTIFFExif(data)
+}
+
+// tiffBlocksIn 在任意容器字节流里找出 TIFF 结构的起点（最多返回 4 处）。
+// 用途：HEIC/HEIF/AVIF 把 EXIF 作为独立 item 存成裸 TIFF，前面没有
+// JPEG 的 "Exif\0\0" 签名，只能按字节序标记 II*\0 / MM\0* 定位。
+// 会校验 IFD0 偏移是否落在块内，避免把普通二进制里的巧合字节当成 TIFF。
+func tiffBlocksIn(data []byte) [][]byte {
+	var out [][]byte
+	for i := 0; i+8 <= len(data); i++ {
+		be := data[i] == 'M' && data[i+1] == 'M' && data[i+2] == 0x00 && data[i+3] == 0x2A
+		le := data[i] == 'I' && data[i+1] == 'I' && data[i+2] == 0x2A && data[i+3] == 0x00
+		if !be && !le {
+			continue
+		}
+		blk := data[i:]
+		if bo, ok := tiffByteOrder(blk); ok {
+			ifd0 := bo.Uint32(blk[4:8])
+			if ifd0 >= 8 && int(ifd0) < len(blk) {
+				out = append(out, blk)
+			}
+		}
+		i += 3
+		if len(out) >= 4 {
+			break
+		}
+	}
+	return out
 }
 
 // verbatimTIFFExif 复制源文件从偏移 0 开始、覆盖全部元数据的一段前缀。

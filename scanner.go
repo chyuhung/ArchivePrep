@@ -135,6 +135,20 @@ func creationTime(path string) time.Time {
 // 仅处理 JPEG：HEIC/RAW 等复杂格式直接回退文件修改时间。
 func exifDateTime(path string) (time.Time, bool) {
 	ext := strings.ToLower(filepath.Ext(path))
+	if readOnlyImageExts[ext] {
+		// HEIC/AVIF：EXIF 是容器里的一个独立 item，载荷是裸 TIFF（无 JPEG 的 Exif 头），
+		// 只能在字节流里定位 TIFF 起点后复用同一套 IFD 解析。
+		head, err := readFileHead(path, exifReadLimit)
+		if err != nil {
+			return time.Time{}, false
+		}
+		for _, blk := range tiffBlocksIn(head) {
+			if dt, ok := exifTimeFromTIFF(blk); ok {
+				return dt, true
+			}
+		}
+		return time.Time{}, false
+	}
 	if ext != ".jpg" && ext != ".jpeg" {
 		return time.Time{}, false
 	}

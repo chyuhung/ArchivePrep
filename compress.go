@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
@@ -13,14 +12,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/KarpelesLab/gowebp"
 	"github.com/disintegration/imaging"
-	_ "golang.org/x/image/webp"
 )
 
 type Config struct {
@@ -43,25 +39,17 @@ type Config struct {
 	EnableImage bool
 	EnableRaw   bool
 	EnableVideo bool
-	EnableAudio bool
 
 	// 具体格式筛选：EnabledExts 为允许的扩展名集合（小写、含点）。
 	// 为 nil 时退回到仅按 EnableXxx 大类型开关判断（兼容旧调用/测试）。
 	EnabledExts map[string]bool
-	// CustomExtKind 记录自定义扩展名（不在内置表中）归属的媒体类型。
-	CustomExtKind map[string]mediaKind
 
 	// 过滤条件（选择性压缩）
-	// 文件大小按媒体类型分别设置（字节，0 表示不限）：图片/RAW/视频/音频各自区间，
-	// 避免出现“这个大小限制到底卡谁”的歧义。
+	// 「小于这个体积就不压」的下限（字节，0 表示不限）。按静态图与视频分开设：
+	// 手机照片几 MB、视频动辄上 GB，用一个阈值同时管两边必然有一边不合适。
+	// RAW 与普通照片同属静态图，共用 ImageMinSize。
 	ImageMinSize int64
-	ImageMaxSize int64
-	RawMinSize   int64
-	RawMaxSize   int64
 	VideoMinSize int64
-	VideoMaxSize int64
-	AudioMinSize int64
-	AudioMaxSize int64
 
 	ModifiedAfter  time.Time // 修改时间不早于该时刻（含），零值表示不限
 	ModifiedBefore time.Time // 修改时间早于该时刻（不含，即上界），零值表示不限
@@ -79,12 +67,9 @@ type Config struct {
 	VideoCRF       int    // 0 表示默认(23)
 	VideoPreset    string // 留空默认 veryfast
 	VideoAudioCopy bool
+	VideoMaxDim    int // 视频最长边（0 表示不缩放）；与图片的 MaxDim 分开，避免语义混淆
 
-	// 音频参数
-	AudioFormat  string // 输出格式，如 mp3/m4a/flac/wav/flac；空则 mp3
-	AudioBitrate int    // 码率 kbps（对无损格式忽略）；0 则默认
-
-	// 图片输出格式：空表示保持源格式；否则转换为指定格式（如 jpg/png/webp）。
+	// 图片输出格式：空表示保持源格式；否则转换为指定格式（如 jpg/png）。
 	ImageFormat string
 
 	// 元数据保留策略（界面默认全勾）。
@@ -131,35 +116,25 @@ func (cfg Config) typeEnabled(k mediaKind) bool {
 		return cfg.EnableRaw
 	case kindVideo:
 		return cfg.EnableVideo
-	case kindAudio:
-		return cfg.EnableAudio
 	}
 	return false
 }
 
-// sizeRange 返回某媒体类型的文件大小上下限（字节，0 表示不限）。
+// minSize 返回某媒体类型“小于此体积就不处理”的门槛（字节，0 表示不限）。
 // 未知类型不设限：类型筛选已经在 extAllowed 里拦掉了。
-func (cfg Config) sizeRange(k mediaKind) (min, max int64) {
+func (cfg Config) minSize(k mediaKind) int64 {
 	switch k {
-	case kindImage:
-		return cfg.ImageMinSize, cfg.ImageMaxSize
-	case kindRaw:
-		return cfg.RawMinSize, cfg.RawMaxSize
+	case kindImage, kindRaw:
+		return cfg.ImageMinSize
 	case kindVideo:
-		return cfg.VideoMinSize, cfg.VideoMaxSize
-	case kindAudio:
-		return cfg.AudioMinSize, cfg.AudioMaxSize
+		return cfg.VideoMinSize
 	}
-	return 0, 0
+	return 0
 }
 
-// kindOfPath 判定文件所属媒体类型，优先使用自定义扩展名映射。
+// kindOfPath 判定文件所属媒体类型（只看扩展名，大小写不敏感）。
 func (cfg Config) kindOfPath(path string) mediaKind {
-	ext := strings.ToLower(filepath.Ext(path))
-	if k, ok := cfg.CustomExtKind[ext]; ok && k != kindUnknown {
-		return k
-	}
-	return kindOf(ext)
+	return kindOf(strings.ToLower(filepath.Ext(path)))
 }
 
 // extAllowed 判断某扩展名（小写、含点）是否允许处理：既要通过具体格式筛选，
@@ -172,7 +147,7 @@ func (cfg Config) extAllowed(ext string) bool {
 	if cfg.EnabledExts == nil || cfg.EnabledExts[ext] {
 		return true
 	}
-	// 内置但界面没有单独列出的后缀（.mxf/.vob/.x3f/.ape 等）按大类放行，
+	// 内置但界面没有单独列出的后缀（.x3f/.fff/.k25 等老 RAW）按大类放行，
 	// 即界面语义上的“其他”项，避免这些格式被白名单静默漏掉。
 	return miscExtSet[ext]
 }
@@ -306,8 +281,8 @@ func (cfg Config) passFilter(path string, fi os.FileInfo) bool {
 		return false
 	}
 	sz := fi.Size()
-	// 大小限制按文件所属类型取对应的区间：图片的“小于 1MB 跳过”不该影响视频。
-	if lo, hi := cfg.sizeRange(cfg.kindOfPath(path)); (lo > 0 && sz < lo) || (hi > 0 && sz > hi) {
+	// 体积门槛按文件所属类型取：图片的“小于 3MB 跳过”不该影响视频。
+	if lo := cfg.minSize(cfg.kindOfPath(path)); lo > 0 && sz < lo {
 		return false
 	}
 	mt := fi.ModTime()
@@ -330,6 +305,7 @@ type jobResult struct {
 	src     string
 	dst     string
 	saved   int64
+	srcSize int64 // 源文件字节数（用于汇总输入/输出总量与压缩率）
 	skipped bool
 	err     error
 	raw     rawMode // RAW 文件的解码方式（非 RAW 为 rawModeNone）
@@ -346,7 +322,7 @@ func (c *Config) expandEnabledExts() {
 	for ext, on := range c.EnabledExts {
 		expanded[strings.ToLower(strings.TrimSpace(ext))] = on
 	}
-	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
+	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo} {
 		for _, o := range extOptions(k) {
 			if !expanded[o.Primary] {
 				continue
@@ -394,7 +370,7 @@ func (c *Config) validate() error {
 		switch c.kindOfPath(sp) {
 		case kindUnknown:
 			return fmt.Errorf("不支持的文件类型: %s", sp)
-		case kindImage, kindRaw, kindVideo, kindAudio:
+		case kindImage, kindRaw, kindVideo:
 			if !c.extAllowed(filepath.Ext(sp)) {
 				return fmt.Errorf("未启用该类型处理（或格式未勾选）: %s", sp)
 			}
@@ -408,6 +384,9 @@ func (c *Config) validate() error {
 	}
 	if c.MaxDim < 0 {
 		return fmt.Errorf("无效的最大边长 %d", c.MaxDim)
+	}
+	if c.VideoMaxDim < 0 {
+		return fmt.Errorf("无效的视频最大边长 %d", c.VideoMaxDim)
 	}
 	if c.Workers < 1 {
 		return fmt.Errorf("无效的并发数 %d", c.Workers)
@@ -425,34 +404,13 @@ func (c *Config) validate() error {
 			return fmt.Errorf("无效的视频预设 %q（可选：ultrafast~placebo）", c.VideoPreset)
 		}
 	}
-	if f := normalizeAudioFormat(c.AudioFormat); audioCodecs[f] == "" {
-		return fmt.Errorf("不支持的音频输出格式 %q（可用：%s）", c.AudioFormat, strings.Join(sortedExts(audioExts), " "))
-	}
 	imgFmt := normalizeImageFormat(c.ImageFormat)
 	if imgFmt != "" && !imageFormats[imgFmt] {
 		return fmt.Errorf("不支持的图片输出格式 %q（可用：%s）", c.ImageFormat, strings.Join(sortedExts(imageFormats), " "))
 	}
-	// “原格式”下输出扩展名沿用源扩展名。若自定义的图片输入扩展名无法确定输出编码，
-	// 提前报错，避免逐个文件失败在 imaging.Open/编码环节。
-	if imgFmt == "" {
-		for ext, k := range c.CustomExtKind {
-			if k == kindImage && !imageFormats[strings.TrimPrefix(strings.ToLower(ext), ".")] {
-				return fmt.Errorf("图片自定义扩展名 %q 无法确定输出格式，请选择“图片输出格式”后再试", ext)
-			}
-		}
-	}
-	if c.AudioBitrate < 0 {
-		return errors.New("音频码率不能为负数")
-	}
-	// 四类文件大小的上下限各自校验：负数或下限大于上限都要在开跑前拦住。
-	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
-		lo, hi := c.sizeRange(k)
-		if lo < 0 || hi < 0 {
-			return fmt.Errorf("%s的文件大小不能为负数", k)
-		}
-		if hi > 0 && lo > hi {
-			return fmt.Errorf("%s的最小文件大小不能大于最大文件大小", k)
-		}
+	// “原格式”下输出扩展名沿用源扩展名；只读格式（HEIC/AVIF）输出落到 JPEG。
+	if c.ImageMinSize < 0 || c.VideoMinSize < 0 {
+		return errors.New("文件大小门槛不能为负数")
 	}
 	if !c.ModifiedAfter.IsZero() && !c.ModifiedBefore.IsZero() && !c.ModifiedAfter.Before(c.ModifiedBefore) {
 		return errors.New("起始日期不能晚于结束日期")
@@ -494,7 +452,7 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// excludeWithoutFFmpeg 在缺少 ffmpeg 时把视频/音频从本次任务里剔除，返回要提示的文案。
+// excludeWithoutFFmpeg 在缺少 ffmpeg 时把视频从本次任务里剔除，返回要提示的文案。
 // 前端已按置灰状态排除过一次，这里是兜底：直接调用核心逻辑、或处理途中工具被移走时，
 // 也不至于让整批文件逐个报“未找到 ffmpeg”，最后以失败收场。
 func excludeWithoutFFmpeg(cfg *Config, tools Tools) []string {
@@ -505,11 +463,7 @@ func excludeWithoutFFmpeg(cfg *Config, tools Tools) []string {
 	if cfg.EnableVideo {
 		msgs = append(msgs, "未找到 ffmpeg：本次跳过视频文件（可在「依赖工具」页指定 ffmpeg.exe）")
 	}
-	if cfg.EnableAudio {
-		msgs = append(msgs, "未找到 ffmpeg：本次跳过音频文件（可在「依赖工具」页指定 ffmpeg.exe）")
-	}
 	cfg.EnableVideo = false
-	cfg.EnableAudio = false
 	return msgs
 }
 
@@ -540,7 +494,7 @@ func classifySources(cfg Config) (files []string, dirs []string, err error) {
 		switch cfg.kindOfPath(sp) {
 		case kindUnknown:
 			return nil, nil, fmt.Errorf("不支持的文件类型: %s", sp)
-		case kindImage, kindRaw, kindVideo, kindAudio:
+		case kindImage, kindRaw, kindVideo:
 			if !cfg.extAllowed(filepath.Ext(sp)) {
 				return nil, nil, fmt.Errorf("未启用该类型处理（或格式未勾选）: %s", sp)
 			}
@@ -628,7 +582,7 @@ func pathsNested(parent, child string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// outputName 返回源文件对应的输出文件名（RAW→jpg、视频→mp4、音频→所选格式，
+// outputName 返回源文件对应的输出文件名（RAW→jpg、视频→mp4，
 // 图片→所选输出格式或保持原名，其余保持原名）。
 func (cfg Config) outputName(src string) string {
 	switch cfg.kindOfPath(src) {
@@ -636,11 +590,14 @@ func (cfg Config) outputName(src string) string {
 		return replaceExt(filepath.Base(src), ".mp4")
 	case kindRaw:
 		return replaceExt(filepath.Base(src), ".jpg")
-	case kindAudio:
-		return replaceExt(filepath.Base(src), "."+normalizeAudioFormat(cfg.AudioFormat))
 	case kindImage:
 		if f := normalizeImageFormat(cfg.ImageFormat); f != "" {
 			return replaceExt(filepath.Base(src), "."+f)
+		}
+		// HEIC/HEIF/AVIF 只能读不能写（没有对应编码器）：
+		// “原格式”统一落成 JPEG，质量/缩放参数照旧生效，行为可预期。
+		if readOnlyImageExts[strings.ToLower(filepath.Ext(src))] {
+			return replaceExt(filepath.Base(src), ".jpg")
 		}
 	}
 	return filepath.Base(src)
@@ -697,131 +654,47 @@ func avoidSelfOverwrite(dst, src string) string {
 }
 
 func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
-	var absDst string
-	if !cfg.OutputToSource {
-		d, err := filepath.Abs(cfg.DstPath)
-		if err != nil || d == "" {
-			d = cfg.DstPath
-		}
-		if d == "" {
-			return errors.New("未指定输出目录")
-		}
-		if err := os.MkdirAll(d, 0755); err != nil {
-			return fmt.Errorf("创建输出目录 %s 失败: %v", d, err)
-		}
-		absDst = d
-	}
-
-	tools := DiscoverTools().resolve(cfg)
-
-	// 缺 ffmpeg 时视频/音频无法处理，先把它们从本次任务里剔掉并说明原因。
-	for _, msg := range excludeWithoutFFmpeg(&cfg, tools) {
-		reportWarn(rep, msg)
-	}
-
-	files, dirs, err := classifySources(cfg)
+	// 扫描与输出路径规划集中在 buildPlan 里，预检用的是同一份逻辑：
+	// 预检单上写“会跳过 3 个”，实际运行就是这 3 个，不会各算一套。
+	plan, err := cfg.buildPlan()
 	if err != nil {
 		return err
 	}
-
-	var anchors []string
-	anchors = append(anchors, dirs...)
-	for _, f := range files {
-		anchors = append(anchors, filepath.Dir(f))
+	for _, msg := range plan.warnings {
+		reportWarn(rep, msg)
 	}
-	base := commonParent(anchors)
-
-	var items []srcItem
-	seen := map[string]bool{}
-	add := func(path string, fi os.FileInfo) {
-		ap, aerr := filepath.Abs(path)
-		if aerr != nil {
-			ap = filepath.Clean(path)
-		}
-		key := filepath.Clean(ap)
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		rel, rerr := filepath.Rel(base, filepath.Clean(path))
-		if rerr != nil {
-			rel = filepath.Base(path)
-		}
-		if !cfg.PreserveStructure {
-			rel = filepath.Base(path)
-		}
-		items = append(items, srcItem{src: path, rel: rel, fi: fi})
-	}
-
-	for _, d := range dirs {
-		if cfg.Recursive {
-			if werr := filepath.Walk(d, func(path string, fi os.FileInfo, err error) error {
-				if err != nil {
-					return err
-				}
-				// 跳过符号链接，防止处理输出目录之外的文件。
-				if fi.Mode()&os.ModeSymlink != 0 {
-					if fi.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if fi.IsDir() {
-					if strings.EqualFold(filepath.Clean(path), filepath.Clean(absDst)) {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if cfg.passFilter(path, fi) {
-					add(path, fi)
-				}
-				return nil
-			}); werr != nil {
-				return werr
-			}
-		} else {
-			entries, rerr := os.ReadDir(d)
-			if rerr != nil {
-				return rerr
-			}
-			for _, e := range entries {
-				if e.IsDir() {
-					continue
-				}
-				// 跳过符号链接。
-				if e.Type()&os.ModeSymlink != 0 {
-					continue
-				}
-				fi, ierr := e.Info()
-				if ierr != nil {
-					continue
-				}
-				p := filepath.Join(d, e.Name())
-				if cfg.passFilter(p, fi) {
-					add(p, fi)
-				}
-			}
-		}
-	}
-	for _, f := range files {
-		fi, serr := os.Stat(f)
-		if serr != nil {
-			continue
-		}
-		if cfg.passFilter(f, fi) {
-			add(f, fi)
+	if plan.absDst != "" {
+		if err := os.MkdirAll(plan.absDst, 0755); err != nil {
+			return fmt.Errorf("创建输出目录 %s 失败: %v", plan.absDst, err)
 		}
 	}
 
-	sort.Slice(items, func(i, j int) bool { return items[i].src < items[j].src })
+	items := plan.items
+	workers := plan.workers
 
-	workers := cfg.Workers
-	for _, it := range items {
-		if k := cfg.kindOfPath(it.src); k == kindVideo || k == kindAudio {
-			if workers > 2 {
-				workers = 2
+	// 断点续跑：上一次被关机/取消打断时，已完成且源文件没变、输出仍在的项直接跳过。
+	// 勾了「覆盖已存在文件」就当作“我要全部重做”，此时不复用进度（并丢掉旧日志）。
+	fp := taskFingerprint(cfg)
+	journal := loadTaskJournal(fp)
+	if cfg.Overwrite {
+		journal.remove()
+	} else if n := journal.count(); n > 0 {
+		kept := make([]jobItem, 0, len(items))
+		resumed := 0
+		for _, it := range items {
+			var size, mod int64
+			if it.fi != nil {
+				size, mod = it.fi.Size(), it.fi.ModTime().UnixNano()
 			}
-			break
+			if journal.finished(it.src, size, mod) {
+				resumed++
+				continue
+			}
+			kept = append(kept, it)
+		}
+		if resumed > 0 {
+			items = kept
+			reportWarn(rep, fmt.Sprintf("续跑：%d 个文件上次已完成，本次跳过；剩余 %d 个", resumed, len(items)))
 		}
 	}
 
@@ -830,6 +703,10 @@ func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
 		rep.OnStart(total)
 	}
 	if total == 0 {
+		// 上次刚好做完，但日志还没来得及清（比如被强杀在收尾阶段）：这里补清。
+		if journal.count() > 0 {
+			journal.remove()
+		}
 		if rep != nil {
 			rep.OnFinish(Stats{})
 		}
@@ -845,32 +722,34 @@ func compressImage(ctx context.Context, cfg Config, rep Reporter) error {
 		done    int
 	)
 
-	seenDst := map[string]bool{}
 loop:
-	for _, it := range items {
+	for _, job := range items {
 		select {
 		case <-ctx.Done():
 			break loop
 		case sem <- struct{}{}:
 		}
 
-		var dst string
-		if cfg.OutputToSource {
-			dst = cfg.sourceSideOutput(it.src)
-		} else {
-			dst = avoidSelfOverwrite(cfg.outputPath(absDst, it.rel, it.src), it.src)
-		}
-		dst = dedupeOutput(dst, seenDst)
-
 		wg.Add(1)
-		go func(src, dst string, fi os.FileInfo) {
+		go func(job jobItem) {
 			defer wg.Done()
 			defer func() { <-sem }()
 
 			if ctx.Err() != nil {
 				return
 			}
-			r := processFile(ctx, src, dst, cfg, tools, rep, fi)
+			r := processFile(ctx, job.src, job.dst, cfg, plan.tools, rep, job.fi)
+
+			// 成功的项写进断点日志（跳过的项说明输出本就在，同样算完成）。
+			if r.err == nil {
+				var srcSize, srcMod int64
+				if job.fi != nil {
+					srcSize, srcMod = job.fi.Size(), job.fi.ModTime().UnixNano()
+				}
+				if out, err := os.Stat(job.dst); err == nil && out.Size() > 0 {
+					journal.mark(job.src, job.dst, srcSize, srcMod, out.Size())
+				}
+			}
 
 			mu.Lock()
 			results = append(results, r)
@@ -881,7 +760,7 @@ loop:
 			if rep != nil {
 				rep.OnResult(d, total, r)
 			}
-		}(it.src, dst, it.fi)
+		}(job)
 	}
 	wg.Wait()
 
@@ -896,6 +775,10 @@ loop:
 		default:
 			stats.OK++
 			stats.Saved += r.saved
+			if r.srcSize > 0 {
+				stats.InputBytes += r.srcSize
+				stats.OutputBytes += r.srcSize - r.saved
+			}
 		}
 		switch r.raw {
 		case rawModeFull:
@@ -907,6 +790,13 @@ loop:
 	stats.Elapsed = time.Since(start)
 	if rep != nil {
 		rep.OnFinish(stats)
+	}
+
+	// 全部成功才清日志：有失败/被取消时留着，下次可以接着跑。
+	if ctx.Err() != nil || stats.Failed > 0 {
+		_ = journal.save()
+	} else {
+		journal.remove()
 	}
 
 	if ctx.Err() != nil {
@@ -942,15 +832,19 @@ func dedupeOutput(dst string, seen map[string]bool) string {
 }
 
 func processFile(ctx context.Context, src, dst string, cfg Config, tools Tools, rep Reporter, fi os.FileInfo) jobResult {
+	var r jobResult
 	switch cfg.kindOfPath(src) {
 	case kindVideo:
-		return processVideo(ctx, src, dst, cfg, tools, rep, fi)
-	case kindAudio:
-		return processAudio(ctx, src, dst, cfg, tools, rep, fi)
+		r = processVideo(ctx, src, dst, cfg, tools, rep, fi)
 	case kindRaw:
-		return processRaw(ctx, src, dst, cfg, tools, rep, fi)
+		r = processRaw(ctx, src, dst, cfg, tools, rep, fi)
+	default:
+		r = processImage(src, dst, cfg, rep, fi)
 	}
-	return processImage(src, dst, cfg, rep, fi)
+	if fi != nil {
+		r.srcSize = fi.Size()
+	}
+	return r
 }
 
 func processImage(srcFile, dstFile string, cfg Config, rep Reporter, fi os.FileInfo) jobResult {
@@ -981,7 +875,7 @@ func encodeImage(srcFile, dstFile string, cfg Config) error {
 		return fmt.Errorf("读取源文件失败: %v", err)
 	}
 
-	srcImg, err := imaging.Open(srcFile, imaging.AutoOrientation(true))
+	srcImg, err := decodeAnyImage(srcFile, true)
 	if err != nil {
 		return fmt.Errorf("打开图片失败: %v", err)
 	}
@@ -1010,39 +904,41 @@ func encodeImage(srcFile, dstFile string, cfg Config) error {
 		return fmt.Errorf("创建输出目录失败: %v", err)
 	}
 
-	f, err := os.Create(dstFile)
+	// 先写临时文件再原子改名：进程被强杀、磁盘写满时，旧输出不会被半截文件替换，
+	// 也不会留下一个“看起来已完成”的损坏图片让下次运行跳过。
+	tmp := partialPath(dstFile)
+	f, err := os.Create(tmp)
 	if err != nil {
 		return fmt.Errorf("创建输出文件失败: %v", err)
 	}
 
 	if err := encodeImageTo(f, img, dstFile, cfg.Quality); err != nil {
 		f.Close()
-		// 写了一半的文件必须删掉：否则下次运行时它会被当成“输出已存在”而跳过，
-		// 用户就永远拿到一张损坏的图。
-		os.Remove(dstFile)
+		os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(dstFile)
+		os.Remove(tmp)
 		return fmt.Errorf("写入图片失败: %v", err)
+	}
+	if err := os.Rename(tmp, dstFile); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("写入输出文件失败: %v", err)
 	}
 
 	return nil
 }
 
-// encodeImageTo 把 img 按目标文件名推断的格式写入 w。WebP 由纯 Go 编码器处理，
-// 其余格式交给 imaging。
-func encodeImageTo(w io.Writer, img image.Image, dstFile string, quality int) error {
-	if strings.EqualFold(filepath.Ext(dstFile), ".webp") {
-		if quality < 1 || quality > 100 {
-			quality = 75
-		}
-		if err := gowebp.Encode(w, img, &gowebp.Options{Lossy: true, Quality: float32(quality)}); err != nil {
-			return fmt.Errorf("保存图片失败: %v", err)
-		}
-		return nil
-	}
+// partialPath 返回同目录下的临时文件名（以点开头，尽量不打扰浏览目录的人）。
+// 保留原扩展名不是必须的：编码格式按目标文件名判断，临时文件只负责承接字节。
+func partialPath(dst string) string {
+	ext := filepath.Ext(dst)
+	base := strings.TrimSuffix(filepath.Base(dst), ext)
+	return filepath.Join(filepath.Dir(dst), "."+base+".ap-tmp")
+}
 
+// encodeImageTo 把 img 按目标文件名推断的格式写入 w。
+func encodeImageTo(w io.Writer, img image.Image, dstFile string, quality int) error {
 	format, err := imaging.FormatFromFilename(dstFile)
 	if err != nil {
 		return fmt.Errorf("不支持输出格式: %v", err)

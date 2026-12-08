@@ -71,6 +71,7 @@
           <label class="checkbox"><input type="checkbox" id="chkPreserveStructure" checked> 保持目录结构</label>
           <label class="checkbox"><input type="checkbox" id="chkRecursive" checked> 递归子目录</label>
           <label class="checkbox" title="不勾选时，输出目录里已存在的同名文件会被跳过，不改名、不覆盖"><input type="checkbox" id="chkOverwrite"> 覆盖已存在文件</label>
+          <label class="checkbox" title="开始前先统计将处理的数量、体积与磁盘余量，确认后再跑"><input type="checkbox" id="chkPreflight" checked> 开始前预检</label>
         </div>
       </div>
     </section>
@@ -107,6 +108,8 @@
           <span class="opt-cluster">
             <label class="checkbox"><input type="checkbox" id="sorterRecursive"> 包含子文件夹</label>
             <label class="checkbox"><input type="checkbox" id="sorterByType"> 按扩展名建子文件夹</label>
+            <label class="checkbox" title="仅移动模式生效：整理后删除源目录中已经空了的子文件夹（源根目录保留）"><input type="checkbox" id="chkCleanEmpty"> 清理源空文件夹</label>
+            <label class="checkbox" title="大图预览遇到 Live Photo（同名 MOV/MP4）时自动播放；关闭则点「实况」按钮才播"><input type="checkbox" id="chkLiveAutoplay" checked> 实况自动播放</label>
           </span>
           <span class="radio-group opt-cluster" role="radiogroup" aria-label="整理方式">
             <label class="checkbox" title="源文件移到归档目录，源目录里不再保留"><input type="radio" name="sorterMode" id="sorterMove" value="move" checked> 移动</label>
@@ -151,6 +154,7 @@
         <button class="btn btn-sm" id="btnNextPage">下一页</button>
         <span class="page-label" id="pageLabel">已选 0 张</span>
         <div class="spacer"></div>
+        <button class="btn btn-sm btn-quiet" id="btnUndoOrganize" title="把上一次移动到「整理输出」目录的照片搬回原位；只认当前输出目录，源位置已有同名文件时跳过">撤销上次整理</button>
         <button class="btn btn-sm btn-danger" id="btnDeleteDup" title="只处理已勾选的重复项；移入 Windows 回收站，可还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
       </div>
     </section>
@@ -170,7 +174,14 @@
             <div class="params-col">
               <div class="param-group">
                 <h3 class="group-title">图片</h3>
-                <p class="group-hint" title="支持 JPEG / PNG / TIFF 等位图；GIF 只取第一帧，动图会变成静态图；RAW 的输出恒为 jpg，其余参数照常套用。">位图与 RAW；RAW 固定输出 jpg</p>
+                <p class="group-hint" title="静态照片：jpg / png / heic / avif。RAW 的输出恒为 jpg，其余参数照常套用。">静态照片与 RAW；RAW 固定输出 jpg</p>
+                <div class="preset-row" role="group" aria-label="压缩预设">
+                  <span class="preset-label">预设</span>
+                  <button type="button" class="preset-chip" data-preset="extreme" title="最长边 1920、质量 72：适合发朋友圈、微信传输">极限</button>
+                  <button type="button" class="preset-chip active" data-preset="standard" title="长宽各 60%、质量 85：体积与观感平衡">标准</button>
+                  <button type="button" class="preset-chip" data-preset="high" title="长宽各 80%、质量 92">高质量</button>
+                  <button type="button" class="preset-chip" data-preset="resize" title="保持原尺寸，只按质量重编码">原尺寸</button>
+                </div>
                 <div class="slider-row">
                   <label>缩放比例</label>
                   <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
@@ -193,12 +204,8 @@
                     <option value="">原格式</option>
                     <option value="jpg">jpg</option>
                     <option value="png">png</option>
-                    <option value="webp">webp</option>
-                    <option value="bmp">bmp</option>
-                    <option value="tiff">tiff</option>
-                    <option value="gif">gif</option>
                   </select>
-                  <span class="hint">有损；质量沿用 JPEG</span>
+                  <span class="hint">jpg 有损 · png 无损</span>
                   <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
                 </div>
               </div>
@@ -211,42 +218,21 @@
                   <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
                   <span class="slider-val" id="crfVal">23</span>
                 </div>
+                <div class="slider-row">
+                  <label>最长边</label>
+                  <input type="range" id="videoMaxSlider" min="0" max="4320" value="0" step="120" class="slider">
+                  <span class="slider-val" id="videoMaxVal">不限制</span>
+                </div>
+                <p class="inline-hint">只缩小不放大；1080p 素材填 1080 即可</p>
                 <div class="checkbox-row">
                   <label class="checkbox"><input type="checkbox" id="chkAudioCopy"> 音频直接复制，不重新编码</label>
-                </div>
-              </div>
-              <div class="param-group" id="param-group-audio">
-                <h3 class="group-title">音频<span class="tag-tool">ffmpeg</span></h3>
-                <div class="combo-row">
-                  <label>输出格式</label>
-                  <select id="audioFormat" class="combo">
-                    <option value="mp3">mp3</option>
-                    <option value="m4a">m4a</option>
-                    <option value="aac">aac</option>
-                    <option value="flac">flac</option>
-                    <option value="wav">wav</option>
-                    <option value="ogg">ogg</option>
-                    <option value="opus">opus</option>
-                    <option value="wma">wma</option>
-                  </select>
-                  <label>码率</label>
-                  <select id="audioBitrate" class="combo">
-                    <option value="64">64</option>
-                    <option value="96">96</option>
-                    <option value="128">128</option>
-                    <option value="160">160</option>
-                    <option value="192" selected>192</option>
-                    <option value="256">256</option>
-                    <option value="320">320</option>
-                  </select>
-                  <span class="hint">kbps</span>
                 </div>
               </div>
             </div>
           </div>
           <div class="param-group meta-group" id="param-group-meta">
             <h3 class="group-title">原始信息</h3>
-            <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">四类文件都生效，默认全保留；仅在需要改写时间时才动</p>
+            <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">图片与视频都生效，默认全保留；仅在需要改写时间时才动</p>
             <div class="checkbox-row meta-checks">
               <label class="checkbox"><input type="checkbox" id="chkKeepShootInfo" checked> 保留拍摄信息（拍摄时间 / 相机 / GPS）</label>
               <label class="checkbox"><input type="checkbox" id="chkKeepFileTimes" checked> 保留文件创建与修改时间</label>
@@ -271,34 +257,22 @@
           </div>
 
           <div class="filter-section filter-size">
-            <h3 class="group-title">文件大小</h3>
+            <h3 class="group-title">体积门槛</h3>
             <div class="size-grid">
               <div class="size-row" data-kind="image">
-                <span class="size-kind">图片</span>
-                <input type="number" id="imgMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="图片最小文件大小"><span class="unit">MB</span>
-                <span class="unit-sep">至</span>
-                <input type="number" id="imgMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="图片最大文件大小"><span class="unit">MB</span>
-              </div>
-              <div class="size-row" data-kind="raw">
-                <span class="size-kind">RAW</span>
-                <input type="number" id="rawMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="RAW 最小文件大小"><span class="unit">MB</span>
-                <span class="unit-sep">至</span>
-                <input type="number" id="rawMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="RAW 最大文件大小"><span class="unit">MB</span>
+                <span class="size-kind">图片 / RAW</span>
+                <span class="unit">小于</span>
+                <input type="number" id="imgMinSize" class="num-input" value="3" min="0" step="0.5" aria-label="图片小于多少 MB 时跳过">
+                <span class="unit">MB 跳过</span>
               </div>
               <div class="size-row" data-kind="video">
                 <span class="size-kind">视频</span>
-                <input type="number" id="vidMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="视频最小文件大小"><span class="unit">MB</span>
-                <span class="unit-sep">至</span>
-                <input type="number" id="vidMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="视频最大文件大小"><span class="unit">MB</span>
-              </div>
-              <div class="size-row" data-kind="audio">
-                <span class="size-kind">音频</span>
-                <input type="number" id="audMinSize" class="num-input" value="0" min="0" step="0.1" aria-label="音频最小文件大小"><span class="unit">MB</span>
-                <span class="unit-sep">至</span>
-                <input type="number" id="audMaxSize" class="num-input" value="0" min="0" step="0.1" aria-label="音频最大文件大小"><span class="unit">MB</span>
+                <span class="unit">小于</span>
+                <input type="number" id="vidMinSize" class="num-input" value="100" min="0" step="10" aria-label="视频小于多少 MB 时跳过">
+                <span class="unit">MB 跳过</span>
               </div>
             </div>
-            <p class="group-hint">0 = 不限；每类只受本行约束</p>
+            <p class="group-hint" title="只压值得压的：手机照片多在 3 MB 以上，视频动辄上 GB；缩略图、表情包、实况片段这类几 MB 以下的文件重编码只会更糊。填 0 表示不设门槛。">默认只压大文件；0 = 不限</p>
           </div>
 
           <div class="filter-grid">
@@ -369,6 +343,9 @@
       <div class="action-row">
         <button class="btn btn-secondary" id="btnOpenOut"><svg class="icon"><use href="#i-external" xlink:href="#i-external"/></svg>打开输出目录</button>
         <div class="spacer"></div>
+        <button class="btn btn-secondary hidden" id="btnQueue" title="把当前参数加进队列，等当前任务结束后依次执行">
+          <svg class="icon"><use href="#i-copy" xlink:href="#i-copy"/></svg><span id="btnQueueText">加入队列</span>
+        </button>
         <button class="btn btn-primary" id="btnOrganize"><svg class="icon icon-solid"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnOrganizeText">开始整理</span></button>
         <button class="btn btn-primary hidden" id="btnStart"><svg class="icon icon-solid"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnStartText">开始压缩</span></button>
       </div>
@@ -378,15 +355,29 @@
   </main>
 </div>
 
-<!-- 大图预览：一张对着灯箱看的印样 -->
+<!-- 大图预览：一张对着灯箱看的印样。
+     关闭/翻页/缩放都固定在视口上，不随照片尺寸跳动（否则切到竖图/横图时按钮会乱跑）。 -->
 <div class="preview-overlay hidden" id="previewOverlay">
-  <div class="preview-box">
-    <div class="preview-head">
-      <span class="preview-name" id="previewName"></span>
-      <span class="preview-status" id="previewStatus">载入中…</span>
-      <button class="btn btn-sm" id="btnPreviewClose"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg>关闭</button>
-    </div>
+  <div class="preview-top">
+    <span class="preview-name" id="previewName"></span>
+    <span class="preview-count" id="previewCount"></span>
+    <span class="preview-status" id="previewStatus">载入中…</span>
+    <button class="preview-icon-btn" id="btnPreviewLive" title="播放实况（L）" hidden>
+      <svg class="icon"><use href="#i-play" xlink:href="#i-play"/></svg>实况
+    </button>
+    <button class="preview-icon-btn" id="btnPreviewClose" title="关闭（Esc）">
+      <svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg>关闭
+    </button>
+  </div>
+  <button class="preview-arrow prev" id="btnPreviewPrev" title="上一张（← / ↑）">‹</button>
+  <button class="preview-arrow next" id="btnPreviewNext" title="下一张（→ / ↓ / 空格）">›</button>
+  <div class="preview-stage" id="previewStage">
     <img id="previewImg" alt="">
+    <video id="previewVideo" playsinline controls hidden></video>
+  </div>
+  <div class="preview-foot">
+    <span class="preview-hint">滚轮缩放 · 双击放大 · 拖动平移 · ←/→ 翻页 · 空格下一张 · Esc 关闭</span>
+    <span class="preview-zoom" id="previewZoom">100%</span>
   </div>
 </div>
 </div>

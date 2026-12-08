@@ -15,7 +15,6 @@ const (
 	kindImage
 	kindRaw
 	kindVideo
-	kindAudio
 )
 
 // kindNames 返回媒体类型的中文名（用于界面与提示）。
@@ -27,8 +26,6 @@ func (k mediaKind) String() string {
 		return "RAW"
 	case kindVideo:
 		return "视频"
-	case kindAudio:
-		return "音频"
 	}
 	return "未知"
 }
@@ -42,44 +39,30 @@ func (k mediaKind) key() string {
 		return "raw"
 	case kindVideo:
 		return "video"
-	case kindAudio:
-		return "audio"
 	}
 	return "unknown"
 }
 
-// mediaKindFromKey 是 key 的逆操作：把界面传来的类型名映射为媒体类型。
-// 无法识别时返回 kindUnknown。
-func mediaKindFromKey(s string) mediaKind {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case kindImage.key():
-		return kindImage
-	case kindRaw.key():
-		return kindRaw
-	case kindVideo.key():
-		return kindVideo
-	case kindAudio.key():
-		return kindAudio
-	}
-	return kindUnknown
-}
-
 // 常规位图（可解码；输出编码见 imageFormats）。
+// 只收手机/相机直出的静态照片与它们的常见变体；其余后缀一律按未知类型跳过。
 var imageExts = map[string]bool{
 	".jpg":  true,
 	".jpeg": true,
 	".png":  true,
-	".gif":  true,
-	".bmp":  true,
-	".tif":  true,
-	".tiff": true,
-	".webp": true, // 仅解码（golang.org/x/image/webp）
+	// 下面这几种没有纯 Go 解码器，靠“插件式”外部后端解题（见 extdecode.go）。
+	".heic": true,
+	".heif": true,
+	".avif": true,
 }
 
-// imageFormats 支持的图片输出格式（扩展名，不含点）。webp 由纯 Go 编码器写出。
+// imageFormats 之外的“只能读、不能写”的图片格式：输出时统一落到 JPEG。
+var readOnlyImageExts = map[string]bool{
+	".heic": true, ".heif": true, ".avif": true,
+}
+
+// imageFormats 支持的图片输出格式（扩展名，不含点）。
 var imageFormats = map[string]bool{
-	"jpg": true, "jpeg": true, "png": true, "webp": true,
-	"gif": true, "bmp": true, "tif": true, "tiff": true,
+	"jpg": true, "jpeg": true, "png": true,
 }
 
 // normalizeImageFormat 规范化图片输出格式（去点、转小写）；空值表示保持源格式。
@@ -115,19 +98,15 @@ var rawExts = map[string]bool{
 	".raw": true, ".rwz": true,
 }
 
+// 视频只收当前主流容器：手机/相机/相机云台/网盘里的实际交付形态。
+// 老一代（.wmv/.flv/.rmvb/.vob/.ogv/.3gp…）已基本不再产生，收进来只会让筛选
+// 界面变长，却几乎不会命中真实文件。
 var videoExts = map[string]bool{
-	".mp4": true, ".m4v": true, ".mov": true, ".avi": true, ".mkv": true,
-	".wmv": true, ".flv": true, ".webm": true, ".mpg": true, ".mpeg": true,
-	".ts": true, ".mts": true, ".m2ts": true, ".3gp": true, ".3g2": true,
-	".vob": true, ".rm": true, ".rmvb": true, ".asf": true, ".f4v": true,
-	".ogv": true, ".divx": true, ".mxf": true,
-}
-
-// 音频（由 ffmpeg 转码）。
-var audioExts = map[string]bool{
-	".mp3": true, ".m4a": true, ".aac": true, ".flac": true, ".wav": true,
-	".ogg": true, ".oga": true, ".opus": true, ".wma": true,
-	".aiff": true, ".aif": true, ".ape": true, ".mka": true,
+	".mp4": true, ".m4v": true, // H.264/H.265 主力容器
+	".mov":  true, // 苹果设备与相机
+	".mkv":  true, // 高清素材、多音轨
+	".webm": true, // 网页/录屏
+	".avi":  true, // 老设备与行车记录仪
 }
 
 // extsForKind 返回某媒体类型内置的扩展名映射。
@@ -139,8 +118,6 @@ func extsForKind(k mediaKind) map[string]bool {
 		return rawExts
 	case kindVideo:
 		return videoExts
-	case kindAudio:
-		return audioExts
 	}
 	return nil
 }
@@ -157,7 +134,7 @@ func sortedExts(m map[string]bool) []string {
 
 // extOption 描述界面上的一个“格式选项”。Primary 是该选项的主扩展名（含点），
 // 同时作为勾选状态与设置持久化的稳定标识；Exts 是它覆盖的全部扩展名（含点），
-// 用于把 jpg/jpeg、ts/m2ts/mts 等同义后缀合并处理。Label 为界面显示名（可空，默认取主扩展名）。
+// 用于把 jpg/jpeg、mp4/m4v 等同义后缀合并处理。Label 为界面显示名（可空，默认取主扩展名）。
 type extOption struct {
 	Primary string
 	Exts    []string
@@ -171,11 +148,10 @@ func extOptions(k mediaKind) []extOption {
 		return []extOption{
 			{Primary: ".jpg", Exts: []string{".jpg", ".jpeg"}, Label: "jpg/jpeg"},
 			{Primary: ".png", Exts: []string{".png"}},
-			{Primary: ".gif", Exts: []string{".gif"}},
-			{Primary: ".bmp", Exts: []string{".bmp"}},
-			{Primary: ".tif", Exts: []string{".tif"}},
-			{Primary: ".tiff", Exts: []string{".tiff"}},
-			{Primary: ".webp", Exts: []string{".webp"}},
+			// 这几种没有纯 Go 解码器：靠外部后端（ImageMagick 等）解出首帧，
+			// 输出统一落成 JPEG，因此“输出格式”里不列出它们。
+			{Primary: ".heic", Exts: []string{".heic", ".heif"}, Label: "heic/heif"},
+			{Primary: ".avif", Exts: []string{".avif"}},
 		}
 	case kindRaw:
 		return []extOption{
@@ -195,18 +171,6 @@ func extOptions(k mediaKind) []extOption {
 			{Primary: ".mkv", Exts: []string{".mkv"}},
 			{Primary: ".webm", Exts: []string{".webm"}},
 			{Primary: ".avi", Exts: []string{".avi"}},
-			{Primary: ".ts", Exts: []string{".ts", ".m2ts", ".mts"}},
-		}
-	case kindAudio:
-		return []extOption{
-			{Primary: ".mp3", Exts: []string{".mp3"}},
-			{Primary: ".m4a", Exts: []string{".m4a"}},
-			{Primary: ".aac", Exts: []string{".aac"}},
-			{Primary: ".flac", Exts: []string{".flac"}},
-			{Primary: ".wav", Exts: []string{".wav"}},
-			{Primary: ".ogg", Exts: []string{".ogg", ".oga"}},
-			{Primary: ".opus", Exts: []string{".opus"}},
-			{Primary: ".wma", Exts: []string{".wma"}},
 		}
 	}
 	return nil
@@ -231,12 +195,12 @@ func miscExts(k mediaKind) []string {
 	return out
 }
 
-// miscExtSet 是所有“内置、但界面上没有单独列出的”扩展名（.mxf/.vob/.x3f/.ape 等）。
+// miscExtSet 是所有“内置、但界面上没有单独列出的”扩展名（如 .x3f/.fff/.k25 等老 RAW）。
 // 界面没有对应的“其他”复选框，若它们也走白名单校验就永远无法被处理；
 // 因此校验时对这批后缀按所属大类放行，等同于隐式的“其他”选项。
 var miscExtSet = func() map[string]bool {
 	m := map[string]bool{}
-	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo, kindAudio} {
+	for _, k := range []mediaKind{kindImage, kindRaw, kindVideo} {
 		for _, e := range miscExts(k) {
 			m[e] = true
 		}
@@ -253,8 +217,6 @@ func kindOf(name string) mediaKind {
 		return kindRaw
 	case videoExts[ext]:
 		return kindVideo
-	case audioExts[ext]:
-		return kindAudio
 	}
 	return kindUnknown
 }

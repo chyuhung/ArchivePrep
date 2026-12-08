@@ -36,10 +36,12 @@ type webviewReporter struct {
 	mu                  sync.Mutex
 	total               int
 	ok, skipped, failed int
+	start               time.Time
 }
 
 func (r *webviewReporter) OnStart(total int) {
 	r.total = total
+	r.start = time.Now()
 	r.eval(fmt.Sprintf("setProgress(0, %s)", jsStr(fmt.Sprintf("共 %d 个文件待处理", total))))
 	if total == 0 {
 		r.eval("appendLog('未找到可处理的文件', 'warn')")
@@ -76,9 +78,16 @@ func (r *webviewReporter) OnResult(done, total int, res jobResult) {
 	if total > 0 {
 		pct = done * 100 / total
 	}
+	// 进度条右侧除了计数，再给一个按已完成速度算的剩余时间：
+	// 批量压几百个视频时，“还要多久”比“第几个”更有用。
+	detail := fmt.Sprintf("%d%% (%d/%d)", pct, done, total)
+	if done > 0 && done < total && !r.start.IsZero() {
+		remain := time.Duration(float64(time.Since(r.start)) / float64(done) * float64(total-done))
+		detail += " · 剩约 " + humanDuration(remain)
+	}
+	detail += fmt.Sprintf(" · 成功 %d 跳过 %d 失败 %d", r.ok, r.skipped, r.failed)
 	// 计数读取与递增必须在同一临界区内，避免竞态导致统计错乱。
-	progressExpr := fmt.Sprintf("setProgress(%d, %s)", pct, jsStr(fmt.Sprintf(
-		"%d%% (%d/%d)  成功 %d 跳过 %d 失败 %d", pct, done, total, r.ok, r.skipped, r.failed)))
+	progressExpr := fmt.Sprintf("setProgress(%d, %s)", pct, jsStr(detail))
 	r.mu.Unlock()
 	if logExpr != "" {
 		r.eval(logExpr)
@@ -103,6 +112,16 @@ func (r *webviewReporter) OnFinish(stats Stats) {
 		stats.Total, stats.OK, stats.Skipped, stats.Failed,
 		humanBytes(stats.Saved), stats.Elapsed.Round(time.Millisecond))
 	r.eval(fmt.Sprintf("appendLog(%s, 'success')", jsStr(text)))
+	// 输入 → 输出 → 压缩率：只看“节省 xx MB”不知道基数，也不知道是不是反而变大了。
+	if stats.OK > 0 && stats.InputBytes > 0 {
+		pct := float64(stats.InputBytes-stats.OutputBytes) / float64(stats.InputBytes) * 100
+		vol := fmt.Sprintf("体积: %s → %s（%+.1f%%）",
+			humanBytes(stats.InputBytes), humanBytes(stats.OutputBytes), -pct)
+		if pct < 0 {
+			vol += "，输出比源文件更大：检查是否选了无损格式或缩放比例过低"
+		}
+		r.eval(fmt.Sprintf("appendLog(%s, 'info')", jsStr(vol)))
+	}
 	text = fmt.Sprintf("完成：成功 %d · 跳过 %d · 失败 %d · 节省 %s",
 		stats.OK, stats.Skipped, stats.Failed, humanBytes(stats.Saved))
 	r.eval(fmt.Sprintf("setProgress(100, %s)", jsStr(text)))
@@ -160,6 +179,7 @@ func runWebviewGUI() error {
 		"reDetect":        func() { reDetectWebview(w) },
 		"openOut":         func() { openOutWebview(w) },
 		"startWithConfig": func(cfgJSON string) { startWithConfigWebview(w, cfgJSON) },
+		"planCompression": func(cfgJSON string) string { return planCompressionWebview(cfgJSON) },
 		"cancelTask":      func() { cancelCurrentTask(w) },
 		"openUrl":         func(url string) { openURL(url) },
 		"onDropFiles":     func(paths []string) { onDropFilesWebview(w, paths) },
@@ -170,9 +190,11 @@ func runWebviewGUI() error {
 		// 整理模式
 		"scanPhotos":       func(src string, recursive bool) string { return scanPhotosWebview(w, src, recursive) },
 		"organizePhotos":   func(cfgJSON string) { organizePhotosWebview(w, cfgJSON) },
+		"undoLastOrganize": func(dest string) { undoLastOrganizeWebview(w, dest) },
 		"deleteDuplicates": func(pathsJSON string) string { return deleteDuplicatesWebview(w, pathsJSON) },
 		"getThumb":         func(path string) string { return getThumbWebview(w, path) },
 		"getLargeThumb":    func(path string) string { return getLargeThumbWebview(w, path) },
+		"getLiveVideo":     func(path string) string { return getLiveVideoWebview(path) },
 		"openFolder":       func(path string) { openFolder(path) },
 		// 日期目录格式的实时预览（用真实的日期渲染，保证与落盘一致）
 		"previewDateFmt": func(pattern, date string) string { return previewDateFmt(pattern, date) },
@@ -242,6 +264,9 @@ func onWebviewInit(w webview.WebView) {
 
 func detectToolsWebview(w webview.WebView) {
 	t := DiscoverTools()
+	// HEIC/AVIF 的解码交给外部后端（见 extdecode.go），这里先探测一份默认结果，
+	// 让“整理照片”里的缩略图在没跑过压缩任务之前也能显示。
+	dec := DetectStillDecoder(t)
 	exe, _ := os.Executable()
 	wd, _ := os.Getwd()
 	w.Dispatch(func() {
@@ -249,13 +274,18 @@ func detectToolsWebview(w webview.WebView) {
 		w.Eval(fmt.Sprintf("appendLog('工作目录: %s', 'info')", jsEscape(wd)))
 		w.Eval(fmt.Sprintf("appendLog('检测工具: ffmpeg=%s, ffprobe=%s, dcraw=%s, magick=%s', 'info')",
 			jsEscape(t.FFmpeg), jsEscape(t.FFprobe), jsEscape(t.DCraw), jsEscape(t.Magick)))
+		if dec != nil {
+			w.Eval(fmt.Sprintf("appendLog('HEIC/AVIF 解码：%s', 'info')", jsEscape(dec.name)))
+		} else {
+			w.Eval("appendLog('HEIC/AVIF 无法解码：未检测到 ImageMagick / heif-convert（装好后点“重新检测”）', 'warn')")
+		}
 		// 自动检测只填充非手动字段：用户已指定的路径不被覆盖，
 		// 状态标记按最终生效路径计算（含手动路径），避免误判“缺失”。
 		w.Eval(mergeDetectedToolJS("ffmpeg", t.FFmpeg, true))
 		w.Eval(mergeDetectedToolJS("ffprobe", t.FFprobe, false))
 		w.Eval(mergeDetectedToolJS("dcraw", t.DCraw, false))
 		w.Eval(mergeDetectedToolJS("magick", t.Magick, false))
-		// 工具可用性变化后同步“视频/音频参数置灰”状态。
+		// 工具可用性变化后同步“视频参数置灰”状态。
 		w.Eval("window.refreshContext && window.refreshContext();")
 	})
 }
@@ -345,6 +375,22 @@ func readSettingsFile() string {
 	return ""
 }
 
+// settingValue 从 settings.ini 里取某个键的值（不存在返回空串）。
+// 供“任务之外也要用到工具路径”的场景使用，例如灯箱播放实况需要 ffmpeg。
+func settingValue(key string) string {
+	data := readSettingsFile()
+	if data == "" {
+		return ""
+	}
+	for _, line := range strings.Split(data, "\n") {
+		k, v, ok := splitIniLine(line)
+		if ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
 // splitIniLine 把 "key=value" 拆为两段；value 可含 "="。
 func splitIniLine(ln string) (key, value string, ok bool) {
 	parts := strings.SplitN(ln, "=", 2)
@@ -384,25 +430,16 @@ func setSliderVal(w webview.WebView, id, valId, val, label string) {
 	}
 }
 
-// sizeFilterInputID 把 settings.ini 里“按类型的大小过滤”键映射到界面输入框 id。
+// sizeFilterInputID 把 settings.ini 里“体积门槛”键映射到界面输入框 id。
+// 只剩两个门槛（静态图 / 视频），RAW 与静态图共用一行。
+// 旧版的 *_max_mb 键不再有对应输入框，读到时直接跳过：上限语义已移除，
+// 强行映射到别处只会把旧设置解释成另一个意思。
 func sizeFilterInputID(key string) (string, bool) {
 	switch key {
-	case "filter_image_min_mb":
+	case "filter_image_min_mb", "filter_raw_min_mb":
 		return "imgMinSize", true
-	case "filter_image_max_mb":
-		return "imgMaxSize", true
-	case "filter_raw_min_mb":
-		return "rawMinSize", true
-	case "filter_raw_max_mb":
-		return "rawMaxSize", true
 	case "filter_video_min_mb":
 		return "vidMinSize", true
-	case "filter_video_max_mb":
-		return "vidMaxSize", true
-	case "filter_audio_min_mb":
-		return "audMinSize", true
-	case "filter_audio_max_mb":
-		return "audMaxSize", true
 	}
 	return "", false
 }
@@ -417,19 +454,15 @@ func applySettings(w webview.WebView, data string) {
 		if !ok || key == "" || strings.HasPrefix(key, "#") {
 			continue
 		}
-		// 文件大小按类型各一组；旧版只有一个全局 filter_min_mb / filter_max_mb，
-		// 读到时平移到四类，升级后原有设置不会突然失效。
+		// 体积门槛：新版只有图片 / 视频两个键，旧版的按类型键也能读进来。
 		if id, ok := sizeFilterInputID(key); ok {
 			w.Eval(fmt.Sprintf("var e=document.getElementById(%s); if(e) e.value=%s;", jsStr(id), jsStr(strings.TrimSpace(val))))
 			continue
 		}
-		if key == "filter_min_mb" || key == "filter_max_mb" {
-			suffix := "MinSize"
-			if key == "filter_max_mb" {
-				suffix = "MaxSize"
-			}
-			for _, prefix := range []string{"img", "raw", "vid", "aud"} {
-				w.Eval(fmt.Sprintf("var e=document.getElementById(%s); if(e) e.value=%s;", jsStr(prefix+suffix), jsStr(strings.TrimSpace(val))))
+		// 旧版全局 filter_min_mb：平移到两个门槛，原有设置不至于突然失效。
+		if key == "filter_min_mb" {
+			for _, id := range []string{"imgMinSize", "vidMinSize"} {
+				w.Eval(fmt.Sprintf("var e=document.getElementById(%s); if(e) e.value=%s;", jsStr(id), jsStr(strings.TrimSpace(val))))
 			}
 			continue
 		}
@@ -446,6 +479,14 @@ func applySettings(w webview.WebView, data string) {
 			}
 		case "video_crf":
 			setSliderVal(w, "crfSlider", "crfVal", val, val)
+		case "video_max":
+			if val == "0" || val == "" {
+				w.Eval("var s=document.getElementById('videoMaxSlider'); if(s){s.value=0; var l=document.getElementById('videoMaxVal'); if(l) l.textContent='不限制'; if(window.paintSlider) window.paintSlider(s);}")
+			} else {
+				setSliderVal(w, "videoMaxSlider", "videoMaxVal", val, val+" px")
+			}
+		case "preflight":
+			w.Eval(fmt.Sprintf("document.getElementById('chkPreflight').checked = %s == '1';", val))
 		case "recursive":
 			w.Eval(fmt.Sprintf("document.getElementById('chkRecursive').checked = %s == '1';", val))
 		case "overwrite":
@@ -454,8 +495,6 @@ func applySettings(w webview.WebView, data string) {
 			w.Eval(fmt.Sprintf("document.getElementById('chkPreserveStructure').checked = %s == '1';", val))
 		case "output_to_source":
 			w.Eval(fmt.Sprintf("document.getElementById('chkOutputToSource').checked = %s == '1';", val))
-		case "audio_copy":
-			w.Eval(fmt.Sprintf("document.getElementById('chkAudioCopy').checked = %s == '1';", val))
 		case "meta_shoot_info":
 			w.Eval(fmt.Sprintf("document.getElementById('chkKeepShootInfo').checked = %s == '1';", val))
 		case "meta_file_times":
@@ -475,11 +514,10 @@ func applySettings(w webview.WebView, data string) {
 		case "exclude_rules":
 			w.Eval(fmt.Sprintf("document.getElementById('excludeRules').value = '%s';", jsEscape(val)))
 		case "image_format":
-			w.Eval(fmt.Sprintf("document.getElementById('imageFormat').value = '%s';", jsEscape(val)))
-		case "audio_format":
-			w.Eval(fmt.Sprintf("document.getElementById('audioFormat').value = '%s';", jsEscape(val)))
-		case "audio_bitrate":
-			w.Eval(fmt.Sprintf("document.getElementById('audioBitrate').value = '%s';", jsEscape(val)))
+			// 旧设置里可能是已下线的 webp/tiff：忽略，避免下拉框落到空值。
+			if f := normalizeImageFormat(val); f == "" || imageFormats[f] {
+				w.Eval(fmt.Sprintf("document.getElementById('imageFormat').value = '%s';", jsEscape(val)))
+			}
 		case "sources":
 			if val != "" {
 				var valid []string
@@ -508,13 +546,13 @@ func applySettings(w webview.WebView, data string) {
 			sorterDst = val
 		case "ffmpeg", "ffprobe", "dcraw", "magick":
 			// 只有手动指定的路径才覆盖自动探测结果；空值不能清空已检测到的工具，
-			// 否则视频/音频参数会被错误置灰。恢复路径时必须同步状态标记，
+			// 否则视频参数会被错误置灰。恢复路径时必须同步状态标记，
 			// 否则 refreshContext 仍按自动检测时的“缺失”判断，把参数组置灰。
 			if val != "" {
 				w.Eval(toolPathJS(key, val, false))
 				w.Eval(toolStatusJS(key, &val, key == "ffmpeg"))
 			}
-		case "exts_image", "exts_raw", "exts_video", "exts_audio":
+		case "exts_image", "exts_raw", "exts_video":
 			kind := strings.TrimPrefix(key, "exts_")
 			// 兼容 buildSettingsIni 的 "v2:" 版本前缀。
 			val = strings.TrimPrefix(val, "v2:")
@@ -534,7 +572,7 @@ func applySettings(w webview.WebView, data string) {
 				checked := strings.TrimSpace(kv[1]) == "1"
 				w.Eval(fmt.Sprintf("window.applyExtState(%s,%s,%t);", jsStr(kind), jsStr(ext), checked))
 			}
-		case "enable_image", "enable_raw", "enable_video", "enable_audio":
+		case "enable_image", "enable_raw", "enable_video":
 			kind := strings.TrimPrefix(key, "enable_")
 			on := val == "1"
 			w.Eval(fmt.Sprintf("var g=document.getElementById('ext_group_%s'); if(g){ g.classList.toggle('disabled', !%t); } window.refreshContext && window.refreshContext();", kind, on))
@@ -544,11 +582,6 @@ func applySettings(w webview.WebView, data string) {
 					w.Eval(fmt.Sprintf("document.getElementById('sorterSrc').value='%s';", jsEscape(val)))
 				}
 			}
-		case "custom_image", "custom_raw", "custom_video", "custom_audio":
-			kind := strings.TrimPrefix(key, "custom_")
-			w.Eval(fmt.Sprintf(
-				"var ci=document.querySelector('.ext-custom-input[data-kind=%s]'); if(ci){ ci.value=%s; }",
-				jsStr(kind), jsStr(val)))
 		case "sorter_datefmt":
 			// 旧版存的是下拉框的示例值（"2026-01"），这里先归一化成占位符格式，
 			// 否则“2026-01”会被当成字面目录名，所有照片都堆进同一层。
@@ -560,6 +593,10 @@ func applySettings(w webview.WebView, data string) {
 			w.Eval(fmt.Sprintf("window.setSorterCopy && window.setSorterCopy(%s == '1');", val))
 		case "sorter_recursive":
 			w.Eval(fmt.Sprintf("document.getElementById('sorterRecursive').checked = %s == '1';", val))
+		case "sorter_clean_empty":
+			w.Eval(fmt.Sprintf("document.getElementById('chkCleanEmpty').checked = %s == '1';", val))
+		case "sorter_live_autoplay":
+			w.Eval(fmt.Sprintf("document.getElementById('chkLiveAutoplay').checked = %s == '1';", val))
 		}
 	}
 	// 两个输出目录分别恢复到各自的输入框；旧键 dst 只用来补空缺，
@@ -693,27 +730,10 @@ func getSrcDir() string {
 	return ""
 }
 
-// configWire 是前端配置 JSON 的传输结构。Config.CustomExtKind 的键名与前端
-// 不同且值类型不同（前端传 "image" 等字符串，Go 侧是 mediaKind 整数），
-// 因此在此处显式转换，避免自定义扩展名静默失效。
+// configWire 是前端配置 JSON 的传输结构：camelCase 键名由 encoding/json
+// 不区分大小写地映射到 Config 的字段，因而无需额外的解析层。
 type configWire struct {
 	Config
-	CustomKind map[string]string `json:"customKind"`
-}
-
-// toConfig 把传输结构转换为内部配置：前端用字符串表示媒体类型，
-// 内部用 mediaKind 整数，必须显式映射。
-func (w configWire) toConfig() Config {
-	cfg := w.Config
-	if len(w.CustomKind) > 0 {
-		cfg.CustomExtKind = make(map[string]mediaKind, len(w.CustomKind))
-		for ext, kindName := range w.CustomKind {
-			if k := mediaKindFromKey(kindName); k != kindUnknown {
-				cfg.CustomExtKind[strings.ToLower(ext)] = k
-			}
-		}
-	}
-	return cfg
 }
 
 // cancelCurrentTask 取消当前正在跑的压缩或整理任务。
@@ -739,7 +759,7 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 		w.Eval(fmt.Sprintf("appendLog('配置解析失败: %s', 'error'); alert('配置解析失败: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
 	}
-	cfg := wire.toConfig()
+	cfg := wire.Config
 	if err := cfg.validate(); err != nil {
 		w.Eval(fmt.Sprintf("appendLog('参数错误: %s', 'error'); alert('参数错误: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
@@ -766,11 +786,73 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 		wvState.running.Store(false)
 		w.Eval("document.getElementById('btnStartText').textContent = '开始压缩'; document.getElementById('btnStart').dataset.running = 'false';")
 		w.Eval("document.getElementById('btnStart').querySelector('use').setAttribute('href','#i-play');")
+		// 收尾交给前端：队列里有下一项就直接接着跑，没有才弹窗。
+		errMsg := ""
 		if err != nil {
-			w.Eval(fmt.Sprintf("appendLog('错误: %s', 'error'); alert('处理结束，但存在错误:\\n%s');", jsEscape(err.Error()), jsEscape(err.Error())))
-		} else {
-			w.Eval("alert('全部处理完成。');")
+			errMsg = err.Error()
 		}
+		w.Eval(fmt.Sprintf("window.onCompressDone && window.onCompressDone(%s)", jsStr(errMsg)))
+	}()
+}
+
+// planErrorJSON 把错误包成界面能直接 JSON.parse 的形状。
+func planErrorJSON(msg string) string {
+	b, _ := json.Marshal(map[string]string{"error": msg})
+	return string(b)
+}
+
+// planCompressionWebview 只做“预检”，不落盘：统计数量、体积、跳过项、磁盘余量。
+// 前端拿到后弹一次确认框；用户点确认才真正 startWithConfig。
+func planCompressionWebview(cfgJSON string) string {
+	var wire configWire
+	if err := json.Unmarshal([]byte(cfgJSON), &wire); err != nil {
+		return planErrorJSON("配置解析失败: " + err.Error())
+	}
+	cfg := wire.Config
+	if err := cfg.validate(); err != nil {
+		return planErrorJSON(err.Error())
+	}
+	p, err := summarizeCompression(&cfg)
+	if err != nil {
+		return planErrorJSON(err.Error())
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return planErrorJSON(err.Error())
+	}
+	return string(b)
+}
+
+// undoLastOrganizeWebview 撤销某个归档目录的上一次整理。
+// 与整理一样放到后台执行：几百张跨盘搬回也需要时间，界面不能卡住。
+func undoLastOrganizeWebview(w webview.WebView, dest string) {
+	if wvState.running.Load() {
+		w.Eval("appendLog('有任务正在进行，请稍后再撤销', 'warn')")
+		return
+	}
+	if strings.TrimSpace(dest) == "" {
+		w.Eval("appendLog('撤销需要先填「整理输出」目录', 'warn')")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	wvState.cancel = cancel
+	wvState.running.Store(true)
+	w.Eval("setProgress(0, '正在撤销上次整理…');")
+	go func() {
+		defer func() { cancel(); wvState.running.Store(false) }()
+		out, err := undoLastOrganize(dest, func(done, total int) {
+			w.Eval(fmt.Sprintf("setProgress(%d, '撤销中 %d/%d')", done*100/max(1, total), done, total))
+		}, func() bool { return ctx.Err() != nil })
+		// 回调里可能会触发“重扫照片”，那也要过 running 检查；
+		// 因此先放开 running，再通知界面。
+		cancel()
+		wvState.running.Store(false)
+		b, _ := json.Marshal(out)
+		if err != nil {
+			w.Eval(fmt.Sprintf("window.onUndoDone && window.onUndoDone(%s, %s)", string(b), jsStr(err.Error())))
+			return
+		}
+		w.Eval(fmt.Sprintf("window.onUndoDone && window.onUndoDone(%s, null)", string(b)))
 	}()
 }
 
@@ -805,6 +887,9 @@ type photoItemJSON struct {
 	DateSource  string `json:"dateSource"` // EXIF / 创建时间 / 修改时间 / 文件名 / 无
 	IsDuplicate bool   `json:"isDuplicate"`
 	DupGroup    int    `json:"dupGroup"` // 重复组号（0 表示不属于重复组；保留项也有组号）
+	// Live 是配对的实况视频路径（空串表示不是实况照片）。
+	// 这里只透出“有没有”，播放时再由 Go 侧转码成浏览器能放的 mp4。
+	Live string `json:"live"`
 }
 
 func (p PhotoItem) toJSON() photoItemJSON {
@@ -812,6 +897,7 @@ func (p PhotoItem) toJSON() photoItemJSON {
 	if !p.IsNoDate() {
 		date = p.ResolvedDate.Format("2006-01-02")
 	}
+	live := findLiveCompanion(p.Path)
 	return photoItemJSON{
 		Path:        p.Path,
 		Name:        filepath.Base(p.Path),
@@ -821,6 +907,7 @@ func (p PhotoItem) toJSON() photoItemJSON {
 		DateSource:  p.DateSource,
 		IsDuplicate: p.IsDuplicate,
 		DupGroup:    p.DupGroup,
+		Live:        live,
 	}
 }
 
@@ -866,11 +953,12 @@ func scanPhotosWebview(w webview.WebView, src string, recursive bool) string {
 
 // organizeCfg 整理请求（前端发送）。
 type organizeCfg struct {
-	Dest    string   `json:"dest"`
-	DateFmt string   `json:"dateFmt"`
-	ByType  bool     `json:"byType"`
-	Copy    bool     `json:"copy"`
-	Paths   []string `json:"paths"`
+	Dest       string   `json:"dest"`
+	DateFmt    string   `json:"dateFmt"`
+	ByType     bool     `json:"byType"`
+	Copy       bool     `json:"copy"`
+	CleanEmpty bool     `json:"cleanEmpty"` // 移动完成后清理源目录里的空文件夹
+	Paths      []string `json:"paths"`
 }
 
 // finishOrganizeUI 复位整理按钮，并通知前端移除已移动项。
@@ -904,6 +992,11 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 		w.Eval("appendLog('输出目录不能在源文件夹内部', 'error')")
 		finishOrganizeUI(w, nil, false, false)
 		return
+	}
+	// 后续规划、撤销日志都用绝对路径：从快捷方式启动时工作目录可能是别处，
+	// 相对路径会让“撤销”在下次启动时找不到原位置。
+	if err == nil {
+		cfg.Dest = absDest
 	}
 	if _, err := os.Stat(cfg.Dest); err != nil {
 		if err := os.MkdirAll(cfg.Dest, 0755); err != nil {
@@ -957,14 +1050,34 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 			w.Eval(fmt.Sprintf("setProgress(%d, '整理中 %d/%d')", done*100/max(1, total), done, total))
 		}, func() bool { return ctx.Err() != nil })
 
+		reportPath := ""
 		if len(results) > 0 {
 			dupGroups := GroupDuplicates(wvState.sortItems)
 			reportName := fmt.Sprintf("整理报告_%s.xlsx", time.Now().Format("20060102_150405"))
-			reportPath := filepath.Join(cfg.Dest, reportName)
+			reportPath = filepath.Join(cfg.Dest, reportName)
 			if err := WriteReport(results, dupGroups, len(wvState.sortItems), reportPath); err != nil {
 				w.Eval("appendLog('Excel 报告生成失败: " + jsEscape(err.Error()) + "', 'warn')")
+				reportPath = ""
 			} else {
 				w.Eval("appendLog('Excel 报告已生成: " + jsEscape(reportPath) + "', 'success')")
+			}
+		}
+
+		// 写撤销日志：移动/复制的每一次落点都记下来，用户后悔时能一键回退。
+		// 日志写失败不影响整理本身（文件已经到位），只提示少了一层保险。
+		if len(results) > 0 {
+			if jp, err := writeUndoJournal(cfg.Dest, results, cfg.Copy, reportPath); err != nil {
+				w.Eval("appendLog('撤销记录写入失败（不影响本次整理）: " + jsEscape(err.Error()) + "', 'warn')")
+			} else {
+				w.Eval(fmt.Sprintf("appendLog(%s, 'info')", jsStr(
+					"可回退：需要时点「撤销上次整理」（记录 "+filepath.Base(jp)+"）")))
+			}
+		}
+
+		// 移动后源目录可能只剩空壳；默认不做，用户勾选「清理空文件夹」才动手。
+		if !cfg.Copy && cfg.CleanEmpty && wvState.srcRoot != "" {
+			if n := removeEmptyDirs(wvState.srcRoot); n > 0 {
+				w.Eval(fmt.Sprintf("appendLog('已清理 %d 个空文件夹', 'info')", n))
 			}
 		}
 
@@ -1090,6 +1203,32 @@ func getThumbWebview(w webview.WebView, path string) string {
 func getLargeThumbWebview(w webview.WebView, path string) string {
 	wvState.thumbsBig.Request(path)
 	return wvState.thumbsBig.Get(path)
+}
+
+// liveVideoJSON 是 getLiveVideo 的返回形状：前端只认 url/error，note 用来解释“为什么要转码”。
+type liveVideoJSON struct {
+	URL   string `json:"url"`
+	Note  string `json:"note,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// getLiveVideoWebview 返回灯箱可直接播放的实况视频地址。
+// 第一次播放 .mov 需要转码（几百毫秒到几秒），之后命中缓存瞬间返回。
+func getLiveVideoWebview(path string) string {
+	if path == "" || findLiveCompanion(path) == "" {
+		b, _ := json.Marshal(liveVideoJSON{Error: "这张照片没有实况视频"})
+		return string(b)
+	}
+	// 手动指定的 ffmpeg 路径存在 settings.ini 里，这里带上，
+	// 避免“明明配了 ffmpeg 却提示缺少 ffmpeg”。
+	tools := DiscoverTools().resolve(Config{FFmpegPath: settingValue("ffmpeg"), FFprobePath: settingValue("ffprobe")})
+	url, note, err := liveVideoFor(path, tools)
+	if err != nil {
+		b, _ := json.Marshal(liveVideoJSON{Error: err.Error()})
+		return string(b)
+	}
+	b, _ := json.Marshal(liveVideoJSON{URL: url, Note: note})
+	return string(b)
 }
 
 // openFolder 用资源管理器打开文件夹。

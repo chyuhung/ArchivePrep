@@ -82,7 +82,9 @@ func (tc *ThumbCache) worker() {
 	for path := range tc.reqs {
 		url := ""
 		orient := fileOrientation(path)
-		if img, err := decodeImageFile(path); err == nil {
+		// decodeAnyImage 在 HEIC/AVIF 上会改用外部后端（ImageMagick 等）；
+		// 方向由 scaleThumb 统一处理，因此这里不让解码器再旋一次。
+		if img, err := decodeAnyImage(path, false); err == nil {
 			var thumb image.Image
 			quality := 80
 			if tc.hq {

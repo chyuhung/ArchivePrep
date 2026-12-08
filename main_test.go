@@ -241,14 +241,11 @@ func TestConfigPassFilter(t *testing.T) {
 		{"type image on", Config{EnableImage: true}, small, true},
 		{"type image off", Config{}, small, false},
 		{"unknown ext", Config{EnableImage: true}, note, false},
-		{"image min pass", Config{EnableImage: true, ImageMinSize: 50}, small, true},
-		{"image min fail", Config{EnableImage: true, ImageMinSize: 200}, small, false},
-		{"image max pass", Config{EnableImage: true, ImageMaxSize: 200}, small, true},
-		{"image max fail", Config{EnableImage: true, ImageMaxSize: 200}, big, false},
-		// 大小限制按类型分开：图片的区间不能管到视频，反之亦然。
-		{"image range ignores video", Config{EnableVideo: true, ImageMinSize: 1 << 20, ImageMaxSize: 2 << 20}, mkVideo, true},
-		{"video range applies", Config{EnableVideo: true, VideoMaxSize: 1000}, mkVideo, false},
-		{"raw range vs image", Config{EnableImage: true, RawMaxSize: 1000}, small, true},
+		{"image gate pass", Config{EnableImage: true, ImageMinSize: 50}, small, true},
+		{"image gate fail", Config{EnableImage: true, ImageMinSize: 200}, small, false},
+		// 门槛按类型分开：图片的“小于 1MB 跳过”不能管到视频，反之亦然。
+		{"image gate ignores video", Config{EnableVideo: true, ImageMinSize: 1 << 20}, mkVideo, true},
+		{"video gate applies", Config{EnableVideo: true, VideoMinSize: 1 << 20}, mkVideo, false},
 		{"after pass", Config{EnableImage: true, ModifiedAfter: base.Add(-time.Hour)}, small, true},
 		{"after fail", Config{EnableImage: true, ModifiedAfter: base.Add(time.Hour)}, small, false},
 		{"before pass", Config{EnableImage: true, ModifiedBefore: base.Add(time.Hour)}, small, true},
@@ -304,10 +301,10 @@ func TestHumanBytes(t *testing.T) {
 	}
 }
 
-func TestKindOfPathCustomExt(t *testing.T) {
-	cfg := Config{CustomExtKind: map[string]mediaKind{".webp": kindImage, ".heic": kindImage}}
-	if got := cfg.kindOfPath("a.WEBP"); got != kindImage {
-		t.Fatalf("custom webp = %v, want image", got)
+func TestKindOfPath(t *testing.T) {
+	cfg := Config{}
+	if got := cfg.kindOfPath("a.PNG"); got != kindImage {
+		t.Fatalf("png = %v, want image", got)
 	}
 	if got := cfg.kindOfPath("a.jpg"); got != kindImage {
 		t.Fatalf("builtin jpg = %v, want image", got)
@@ -331,18 +328,10 @@ func TestExtAllowed(t *testing.T) {
 	if !cfg.extAllowed(".png") {
 		t.Fatal("selected .png should be allowed")
 	}
-	custom := Config{EnableImage: true, EnabledExts: map[string]bool{".webp": true}, CustomExtKind: map[string]mediaKind{".webp": kindImage}}
-	if !custom.extAllowed(".webp") {
-		t.Fatal("custom .webp should be allowed when image on")
-	}
-	off := Config{EnableImage: false, EnabledExts: map[string]bool{".webp": true}, CustomExtKind: map[string]mediaKind{".webp": kindImage}}
-	if off.extAllowed(".webp") {
-		t.Fatal("custom .webp should be rejected when image off")
-	}
 }
 
 func TestExtOptionsCoverBuiltin(t *testing.T) {
-	kinds := []mediaKind{kindImage, kindRaw, kindVideo, kindAudio}
+	kinds := []mediaKind{kindImage, kindRaw, kindVideo}
 	for _, k := range kinds {
 		builtin := extsForKind(k)
 		covered := map[string]bool{}
@@ -495,7 +484,6 @@ func TestOutputNameImageFormat(t *testing.T) {
 	}{
 		{"", "a.png", "a.png"},
 		{"jpg", "a.png", "a.jpg"},
-		{"webp", "a.tiff", "a.webp"},
 		{"png", "a.jpeg", "a.png"},
 	}
 	for _, tc := range cases {
@@ -507,8 +495,8 @@ func TestOutputNameImageFormat(t *testing.T) {
 	if got := normalizeImageFormat("原格式"); got != "" {
 		t.Fatalf("normalizeImageFormat(原格式) = %q, want empty", got)
 	}
-	if got := normalizeImageFormat(".WebP"); got != "webp" {
-		t.Fatalf("normalizeImageFormat(.WebP) = %q, want webp", got)
+	if got := normalizeImageFormat(".PNG"); got != "png" {
+		t.Fatalf("normalizeImageFormat(.PNG) = %q, want png", got)
 	}
 }
 
@@ -520,7 +508,7 @@ func TestValidateImageFormat(t *testing.T) {
 	}
 
 	ok := base()
-	ok.ImageFormat = "webp"
+	ok.ImageFormat = "png"
 	if err := ok.validate(); err != nil {
 		t.Fatalf("valid image format rejected: %v", err)
 	}
@@ -530,42 +518,24 @@ func TestValidateImageFormat(t *testing.T) {
 	if err := bad.validate(); err == nil {
 		t.Fatal("unsupported image format should be rejected")
 	}
-
-	// 自定义图片扩展名在“原格式”下无法确定输出编码，应提前报错。
-	keep := base()
-	keep.CustomExtKind = map[string]mediaKind{".jfif": kindImage}
-	if err := keep.validate(); err == nil {
-		t.Fatal("custom image ext under keep-format should be rejected")
-	}
-
-	// 指定了图片输出格式后，自定义输入扩展名即可通过校验。
-	conv := base()
-	conv.CustomExtKind = map[string]mediaKind{".jfif": kindImage}
-	conv.ImageFormat = "jpg"
-	if err := conv.validate(); err != nil {
-		t.Fatalf("custom image ext with output format should pass: %v", err)
-	}
 }
 
-// 前端生成的配置 JSON：日期为 null/RFC3339，自定义类型用字符串表示。
+// 前端生成的配置 JSON：日期为 null/RFC3339，键名为 camelCase。
 func TestConfigWireJSON(t *testing.T) {
 	dir := t.TempDir()
 	js := `{"srcPaths":["` + filepath.ToSlash(dir) + `"],"dstPath":"out","ratio":1,"quality":80,"workers":1,
-		"enableImage":true,"enabledExts":{".heic":true},"customKind":{".heic":"image"},
+		"enableImage":true,"enabledExts":{".png":true},
 		"modifiedAfter":null,"modifiedBefore":"2026-12-03T16:00:00.000Z","imageFormat":"jpg"}`
 	var wire configWire
 	if err := json.Unmarshal([]byte(js), &wire); err != nil {
 		t.Fatalf("配置 JSON 解析失败: %v", err)
 	}
-	cfg := wire.toConfig()
+	cfg := wire.Config
 	if !cfg.ModifiedAfter.IsZero() {
 		t.Fatal("null 日期应解析为零值")
 	}
 	if cfg.ModifiedBefore.IsZero() {
 		t.Fatal("RFC3339 日期应正确解析")
-	}
-	if got := cfg.CustomExtKind[".heic"]; got != kindImage {
-		t.Fatalf("customKind 映射 = %v，期望 image", got)
 	}
 	if err := cfg.validate(); err != nil {
 		t.Fatalf("转换后的配置应可用: %v", err)
@@ -913,52 +883,37 @@ func TestValidateVideoPreset(t *testing.T) {
 }
 
 // 界面提交的是 camelCase 字段名，Go 结构体是 PascalCase：json 忽略大小写匹配。
-// 这条用例把四类大小的映射钉住，改名后不会静默丢配置。
-func TestConfigWirePerKindSizes(t *testing.T) {
-	js := `{"enableImage":true,` +
-		`"imageMinSize":1048576,"imageMaxSize":20971520,` +
-		`"rawMinSize":2,"rawMaxSize":3,` +
-		`"videoMinSize":4,"videoMaxSize":5,` +
-		`"audioMinSize":6,"audioMaxSize":7}`
+// 这条用例把两个体积门槛钉住，改名后不会静默丢配置。
+func TestConfigWireSizeGates(t *testing.T) {
+	js := `{"enableImage":true,"imageMinSize":1048576,"videoMinSize":104857600}`
 	var w configWire
 	if err := json.Unmarshal([]byte(js), &w); err != nil {
 		t.Fatal(err)
 	}
-	c := w.toConfig()
-	if c.ImageMinSize != 1<<20 || c.ImageMaxSize != 20<<20 {
-		t.Fatalf("图片大小 = %d..%d", c.ImageMinSize, c.ImageMaxSize)
+	c := w.Config
+	if c.ImageMinSize != 1<<20 {
+		t.Fatalf("图片门槛 = %d，期望 %d", c.ImageMinSize, 1<<20)
 	}
-	if c.RawMinSize != 2 || c.RawMaxSize != 3 {
-		t.Fatalf("RAW 大小 = %d..%d", c.RawMinSize, c.RawMaxSize)
-	}
-	if c.VideoMinSize != 4 || c.VideoMaxSize != 5 {
-		t.Fatalf("视频大小 = %d..%d", c.VideoMinSize, c.VideoMaxSize)
-	}
-	if c.AudioMinSize != 6 || c.AudioMaxSize != 7 {
-		t.Fatalf("音频大小 = %d..%d", c.AudioMinSize, c.AudioMaxSize)
+	if c.VideoMinSize != 100<<20 {
+		t.Fatalf("视频门槛 = %d，期望 %d", c.VideoMinSize, 100<<20)
 	}
 }
 
-// 上下限填反或为负数时，报错要指明是哪个类型，别只说“文件大小”。
-func TestValidatePerKindSizeRange(t *testing.T) {
+// 门槛为负数要在开跑前拦住，而不是把整批文件静默跳过。
+func TestValidateRejectsNegativeSizeGate(t *testing.T) {
 	base := Config{
 		SrcPaths: []string{t.TempDir()}, DstPath: filepath.Join(t.TempDir(), "out"),
 		Ratio: 1, Quality: 80, Workers: 1, EnableImage: true,
 	}
-	bad := base
-	bad.ImageMinSize, bad.ImageMaxSize = 10, 5
-	if err := bad.validate(); err == nil || !strings.Contains(err.Error(), "图片") {
-		t.Fatalf("应报图片大小区间错误，实际 %v", err)
-	}
 	neg := base
-	neg.AudioMinSize = -1
-	if err := neg.validate(); err == nil || !strings.Contains(err.Error(), "音频") {
-		t.Fatalf("应报音频负数错误，实际 %v", err)
+	neg.ImageMinSize = -1
+	if err := neg.validate(); err == nil || !strings.Contains(err.Error(), "负数") {
+		t.Fatalf("应报负数错误，实际 %v", err)
 	}
 	ok := base
-	ok.ImageMinSize, ok.ImageMaxSize = 5, 10
+	ok.ImageMinSize, ok.VideoMinSize = 3<<20, 100<<20
 	if err := ok.validate(); err != nil {
-		t.Fatalf("合法区间被拒: %v", err)
+		t.Fatalf("合法门槛被拒: %v", err)
 	}
 }
 
@@ -987,6 +942,31 @@ func TestMetaOptionWiring(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("缺少 %s", want)
+		}
+	}
+}
+
+// 新增的控件要同时满足三件事：DOM 里只有一份、JS 有对应逻辑、设置能持久化。
+func TestNewControlWiring(t *testing.T) {
+	html := buildFullHTML()
+	for _, id := range []string{
+		`id="chkPreflight"`, `id="videoMaxSlider"`, `id="videoMaxVal"`,
+		`id="chkCleanEmpty"`, `id="btnUndoOrganize"`,
+		`id="imgMinSize"`, `id="vidMinSize"`,
+		`id="btnPreviewPrev"`, `id="btnPreviewNext"`,
+	} {
+		if n := strings.Count(html, id); n != 1 {
+			t.Errorf("%s 出现 %d 次，期望 1", id, n)
+		}
+	}
+	for _, want := range []string{
+		"planCompression", "formatPlan", "startCompress",
+		"undoLastOrganize", "onUndoDone", "stepPreview",
+		"applyPreset", "imgMinSize", "vidMinSize",
+		"videoMaxDim:", "kv('video_max'", "kv('preflight'", "kv('sorter_clean_empty'",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("界面缺少 %s", want)
 		}
 	}
 }

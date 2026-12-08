@@ -31,11 +31,10 @@ var errPickerCancelled = errors.New("已取消")
 
 const (
 	mediaFilterName = "支持的媒体"
-	mediaFilterSpec = "*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.tif;*.tiff;*.webp;" +
+	mediaFilterSpec = "*.jpg;*.jpeg;*.png;*.heic;*.heif;*.avif;" +
 		"*.arw;*.srf;*.sr2;*.cr2;*.cr3;*.crw;*.nef;*.nrw;*.dng;*.raf;*.orf;" +
 		"*.rw2;*.pef;*.srw;*.rwl;*.3fr;*.erf;*.mef;*.iiq;*.x3f;*.gpr;" +
-		"*.mp4;*.m4v;*.mov;*.avi;*.mkv;*.wmv;*.flv;*.webm;*.mpg;*.mpeg;*.ts;*.3gp;" +
-		"*.mp3;*.m4a;*.aac;*.flac;*.wav;*.ogg;*.oga;*.opus;*.wma;*.aiff;*.aif;*.ape;*.mka"
+		"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi"
 
 	exeFilterName = "可执行文件"
 	exeFilterSpec = "*.exe"

@@ -3,7 +3,6 @@ module ArchivePrep
 go 1.26.0
 
 require (
-	github.com/KarpelesLab/gowebp v0.1.1
 	github.com/disintegration/imaging v1.6.2
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e
 	github.com/moxcomic/go-webview v0.0.0-20260607144546-7391706e06ab

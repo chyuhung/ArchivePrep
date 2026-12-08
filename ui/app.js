@@ -20,6 +20,7 @@ function switchMode(mode) {
   document.getElementById('modeBtnCompress').classList.toggle('active', mode === 'compress');
   // 主操作按钮统一在底部操作栏，按模式切换显示
   document.getElementById('btnStart').classList.toggle('hidden', mode !== 'compress');
+  document.getElementById('btnQueue').classList.toggle('hidden', mode !== 'compress');
   document.getElementById('btnOrganize').classList.toggle('hidden', mode !== 'sorter');
   applyModeAvailability();
   syncDstAvailability();
@@ -68,6 +69,7 @@ syncDstAvailability();
 
 // 窗口尺寸变化：灯箱能放的格数变了就重排（防抖，避免拖动窗口时反复重画）
 let gridResizeTimer = 0;
+let gridSettleTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(gridResizeTimer);
   gridResizeTimer = setTimeout(() => {
@@ -126,11 +128,55 @@ document.getElementById('maxSlider').addEventListener('input', e => {
 });
 paintSlider(document.getElementById('maxSlider'));
 
+// 视频最长边与图片分开：以前沿用图片的 maxDim，界面写在「图片」组里，
+// 实际却会缩放视频，属于明确的语义错位。
+const videoMaxEl = document.getElementById('videoMaxSlider');
+function paintVideoMax() {
+  const v = parseInt(videoMaxEl.value, 10) || 0;
+  document.getElementById('videoMaxVal').textContent = v <= 0 ? '不限制' : v + ' px';
+  paintSlider(videoMaxEl);
+}
+videoMaxEl.addEventListener('input', () => { paintVideoMax(); clearPresetActive(); });
+paintVideoMax();
+
+// ===== 压缩预设 =====
+// 绝大多数人不想研究 ratio / quality / maxDim 的组合；给四档常用值，
+// 点一下就把三根滑块调好。手动拖动任意滑块后取消高亮（说明已偏离预设）。
+const PRESETS = {
+  extreme:  { ratio: 40, quality: 72, max: 1920 },
+  standard: { ratio: 60, quality: 85, max: 0 },
+  high:     { ratio: 80, quality: 92, max: 0 },
+  resize:   { ratio: 100, quality: 88, max: 0 }
+};
+const presetChips = document.querySelectorAll('.preset-chip');
+function clearPresetActive() {
+  presetChips.forEach(c => c.classList.remove('active'));
+}
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  document.getElementById('ratioSlider').value = p.ratio;
+  document.getElementById('qualitySlider').value = p.quality;
+  document.getElementById('maxSlider').value = p.max;
+  // 触发各滑块的 input 监听，把数值标签、面积提示、进度填充一起刷新。
+  ['ratioSlider', 'qualitySlider', 'maxSlider'].forEach(id => {
+    document.getElementById(id).dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  presetChips.forEach(c => c.classList.toggle('active', c.dataset.preset === name));
+}
+presetChips.forEach(chip => {
+  chip.addEventListener('click', () => applyPreset(chip.dataset.preset));
+});
+['ratioSlider', 'qualitySlider', 'maxSlider', 'videoMaxSlider'].forEach(id => {
+  document.getElementById(id).addEventListener('input', clearPresetActive);
+});
+
+
 // ===== 媒体类型复选框 =====
 const extConfig = [
   { kind: 'image', title: '图片', exts: [
-    {key:'.jpg', label:'jpg/jpeg'}, {key:'.png', label:'png'}, {key:'.gif', label:'gif'},
-    {key:'.bmp', label:'bmp'}, {key:'.tif', label:'tif'}, {key:'.tiff', label:'tiff'}, {key:'.webp', label:'webp'}
+    {key:'.jpg', label:'jpg/jpeg'}, {key:'.png', label:'png'},
+    {key:'.heic', label:'heic'}, {key:'.avif', label:'avif'}
   ]},
   { kind: 'raw', title: 'RAW', exts: [
     {key:'.arw', label:'arw/sr2'}, {key:'.cr2', label:'cr2/cr3'}, {key:'.nef', label:'nef/nrw'},
@@ -139,12 +185,7 @@ const extConfig = [
   ]},
   { kind: 'video', title: '视频', exts: [
     {key:'.mp4', label:'mp4/m4v'}, {key:'.mov', label:'mov'}, {key:'.mkv', label:'mkv'},
-    {key:'.webm', label:'webm'}, {key:'.avi', label:'avi'}, {key:'.ts', label:'ts/m2ts'}
-  ]},
-  { kind: 'audio', title: '音频', exts: [
-    {key:'.mp3', label:'mp3'}, {key:'.m4a', label:'m4a'}, {key:'.aac', label:'aac'},
-    {key:'.flac', label:'flac'}, {key:'.wav', label:'wav'}, {key:'.ogg', label:'ogg/oga'},
-    {key:'.opus', label:'opus'}, {key:'.wma', label:'wma'}
+    {key:'.webm', label:'webm'}, {key:'.avi', label:'avi'}
   ]}
 ];
 
@@ -163,15 +204,6 @@ extConfig.forEach(grp => {
     boxes.appendChild(lbl);
   });
   div.appendChild(boxes);
-  const custom = document.createElement('div');
-  // 不再为每组重复一遍「自定义:」标签——四组各写一次纯属噪音，
-  // 用占位符表达同一件事，title 里给完整示例。
-  custom.className = 'ext-custom';
-  custom.innerHTML = `<input type="text" data-kind="${grp.kind}" class="ext-custom-input"` +
-    ` aria-label="${grp.title}自定义扩展名"` +
-    ` title="自定义扩展名，逗号分隔，如 .heic,.avif"` +
-    ` placeholder="＋ 自定义，如 .heic">`;
-  div.appendChild(custom);
   extGroupsEl.appendChild(div);
 });
 
@@ -182,7 +214,7 @@ window.applyExtState = function(kind, ext, checked) {
 };
 
 window.refreshExtGroups = function() {
-  ['image', 'raw', 'video', 'audio'].forEach(kind => {
+  ['image', 'raw', 'video'].forEach(kind => {
     const g = document.getElementById('ext_group_' + kind);
     if (!g) return;
     const boxes = g.querySelectorAll('.ext-box input');
@@ -198,14 +230,14 @@ window.refreshExtGroups = function() {
 
 // ffmpeg 是否可用。上下文置灰、参数摘要、提交配置三处都用这一个判断：
 // 之前摘要用“状态为可用”、置灰用“路径非空且可用”，口径不一，会出现
-// “界面说本次跳过、实际仍把视频/音频提交上去”的情况。
+// “界面说本次跳过、实际仍把视频提交上去”的情况。
 function ffmpegAvailable() {
   const el = document.getElementById('tool_ffmpeg');
   const st = document.getElementById('status_ffmpeg');
   return !!(el && el.value.trim() !== '' && st && st.className.includes('ok'));
 }
 
-// RAW 的输出格式是固定的 jpg：选了 png/webp 只影响位图，RAW 不会跟着变。
+// RAW 的输出格式是固定的 jpg：选了 png 只影响位图，RAW 不会跟着变。
 // 选中 RAW 且格式不是 jpg 时，在格式行旁挂一句提醒，别让人以为 RAW 也转了。
 function syncRawFmtNote() {
   const note = document.getElementById('rawFmtNote');
@@ -218,7 +250,7 @@ function syncRawFmtNote() {
 
 // 元数据选项联动：
 //  - 不保留文件时间时，「用拍摄时间校准」没有落点，置灰并禁用；
-//  - 输出格式明确不是 jpg（png/webp/bmp/gif/tiff）时 EXIF 写不进去，挂一条提示。
+//  - 输出格式不是 jpg（png）时 EXIF 写不进去，挂一条提示。
 function syncMetaOptions() {
   const keepTimes = document.getElementById('chkKeepFileTimes');
   const keepInfo = document.getElementById('chkKeepShootInfo');
@@ -246,24 +278,22 @@ document.getElementById('imageFormat').addEventListener('change', syncMetaOption
 
 window.refreshContext = function() {
   const ffmpegOk = ffmpegAvailable();
-  const videoGroup = document.getElementById('ext_group_video');
-  const audioGroup = document.getElementById('ext_group_audio');
-  const videoOn = !!(videoGroup && videoGroup.querySelectorAll('.ext-box input:checked').length > 0);
-  const audioOn = !!(audioGroup && audioGroup.querySelectorAll('.ext-box input:checked').length > 0);
-  const videoParams = document.getElementById('param-group-video');
-  const audioParams = document.getElementById('param-group-audio');
-  if (videoParams) videoParams.classList.toggle('disabled', !(videoOn && ffmpegOk));
-  if (audioParams) audioParams.classList.toggle('disabled', !(audioOn && ffmpegOk));
-  ['video', 'audio'].forEach(kind => {
+  const groupOn = kind => {
     const g = document.getElementById('ext_group_' + kind);
-    if (g) g.classList.toggle('disabled', !ffmpegOk);
-  });
-  // 文件大小四行跟着类型勾选走：没勾选的类型填了也不会被处理，直接禁掉更直观。
+    return !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
+  };
+  const videoOn = groupOn('video');
+  const videoParams = document.getElementById('param-group-video');
+  if (videoParams) videoParams.classList.toggle('disabled', !(videoOn && ffmpegOk));
+  const vg = document.getElementById('ext_group_video');
+  if (vg) vg.classList.toggle('disabled', !ffmpegOk);
+  // 体积门槛跟着类型勾选走：没勾选的类型填了也不会被处理，直接禁掉更直观。
   document.querySelectorAll('.size-row').forEach(row => {
     const kind = row.dataset.kind;
-    const g = document.getElementById('ext_group_' + kind);
-    const picked = !!(g && g.querySelectorAll('.ext-box input:checked').length > 0);
-    const usable = picked && (kind === 'image' || kind === 'raw' || ffmpegOk);
+    const picked = kind === 'image'
+      ? (groupOn('image') || groupOn('raw')) // 图片门槛同时管 RAW
+      : groupOn(kind);
+    const usable = picked && (kind === 'image' || ffmpegOk);
     row.classList.toggle('disabled', !usable);
     row.querySelectorAll('input').forEach(inp => { inp.disabled = !usable; });
   });
@@ -296,18 +326,26 @@ function initParamSummary() {
         ' · ' + (maxDim > 0 ? '最长边 ' + maxDim + 'px' : '原尺寸') +
         ' · ' + (val('imageFormat') ? val('imageFormat') : '原格式'));
     }
-    // 勾了视频/音频但 ffmpeg 不可用时，别承诺做不到的事。
-    if ((on('video') || on('audio')) && !ffmpegReady()) {
-      parts.push('视频/音频缺 ffmpeg，本次跳过');
+    // 勾了视频但 ffmpeg 不可用时，别承诺做不到的事。
+    if (on('video') && !ffmpegReady()) {
+      parts.push('视频缺 ffmpeg，本次跳过');
     } else {
       if (on('video')) {
         const copy = document.getElementById('chkAudioCopy');
-        parts.push('视频 CRF ' + val('crfSlider') + (copy && copy.checked ? ' · 音频直拷' : ''));
-      }
-      if (on('audio')) {
-        parts.push('音频 ' + val('audioFormat') + ' ' + val('audioBitrate') + ' kbps');
+        const vmax = parseInt(val('videoMaxSlider'), 10) || 0;
+        parts.push('视频 CRF ' + val('crfSlider') +
+          (vmax > 0 ? ' · 最长边 ' + vmax + 'px' : '') +
+          (copy && copy.checked ? ' · 音频直拷' : ''));
       }
     }
+    // 体积门槛：只说“会跳过什么”，比罗列两个数字更好判断。
+    const gates = [];
+    const imgMb = parseFloat(val('imgMinSize')) || 0;
+    const vidMb = parseFloat(val('vidMinSize')) || 0;
+    if ((on('image') || on('raw')) && imgMb > 0) gates.push('图片<' + imgMb + 'MB 跳过');
+    if (on('video') && vidMb > 0) gates.push('视频<' + vidMb + 'MB 跳过');
+    if (gates.length) parts.push(gates.join('、'));
+
     // 元数据策略对所有类型生效，单独一段，避免和图片/视频参数混在一起。
     const keepInfo = document.getElementById('chkKeepShootInfo');
     const keepTimes = document.getElementById('chkKeepFileTimes');
@@ -343,15 +381,6 @@ document.querySelectorAll('.ext-group-title').forEach(title => {
 });
 refreshExtGroups();
 initParamSummary();
-
-// GIF 只取第一帧：勾上这个格式时明说一次，别等处理完才发现动图变成了静图。
-let gifWarned = false;
-document.getElementById('extGroups').addEventListener('change', e => {
-  const cb = e.target;
-  if (!cb || cb.dataset.ext !== '.gif' || !cb.checked || gifWarned) return;
-  gifWarned = true;
-  appendLog('GIF 只压缩第一帧，动图会变成静态图', 'warn');
-});
 
 // ===== 依赖工具 =====
 const tools = [
@@ -433,13 +462,13 @@ document.getElementById('btnToggleLog').addEventListener('click', () => {
   document.getElementById('logToggleText').textContent = sec.classList.contains('collapsed') ? '展开' : '收起';
 });
 document.getElementById('btnSelectAllFilter').addEventListener('click', () => {
-  // 缺 ffmpeg 时视频/音频即使勾上也处理不了（提交时会被剔除），
-  // 这里就别把它们勾起来，否则“全选”与实际执行的范围不一致。
+  // 缺 ffmpeg 时视频即使勾上也处理不了（提交时会被剔除），
+  // 这里就别勾起来，否则“全选”与实际执行的范围不一致。
   const ffmpegOk = ffmpegAvailable();
   let skipped = 0;
   document.querySelectorAll('#extGroups .ext-box input').forEach(cb => {
     const kind = cb.dataset.kind;
-    if (!ffmpegOk && (kind === 'video' || kind === 'audio')) {
+    if (!ffmpegOk && kind === 'video') {
       cb.checked = false;
       skipped++;
       return;
@@ -448,7 +477,7 @@ document.getElementById('btnSelectAllFilter').addEventListener('click', () => {
   });
   refreshExtGroups();
   if (skipped > 0) {
-    appendLog('未选中视频/音频：未检测到可用的 ffmpeg（到「依赖工具」页指定后可用）', 'warn');
+    appendLog('未选中视频：未检测到可用的 ffmpeg（到「依赖工具」页指定后可用）', 'warn');
   }
 });
 document.getElementById('btnSelectNoneFilter').addEventListener('click', () => {
@@ -456,17 +485,127 @@ document.getElementById('btnSelectNoneFilter').addEventListener('click', () => {
   refreshExtGroups();
 });
 document.getElementById('btnOpenOut').addEventListener('click', () => window.openOut());
-document.getElementById('btnStart').addEventListener('click', () => {
-  const running = document.getElementById('btnStart').dataset.running === 'true';
-  if (running) {
+// 预检单：把“会处理什么、写到哪里、有没有坑”写成一段可读的确认文字。
+// 这是批量压缩唯一一次“反悔机会”，比开始后再看日志有用得多。
+function fmtBytes(n) {
+  if (!n || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = n, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
+}
+
+function formatPlan(p) {
+  const lines = ['将处理 ' + p.files + ' 个文件，源合计 ' + fmtBytes(p.totalBytes)];
+  const kinds = [['image', '图片'], ['raw', 'RAW'], ['video', '视频']];
+  const parts = kinds
+    .filter(([k]) => p.byKind && p.byKind[k] && p.byKind[k].count > 0)
+    .map(([k, label]) => label + ' ' + p.byKind[k].count + '（' + fmtBytes(p.byKind[k].bytes) + '）');
+  if (parts.length) lines.push('  ' + parts.join(' · '));
+  if (p.skipExisting > 0) lines.push('其中 ' + p.skipExisting + ' 个输出已存在：未勾选「覆盖」会自动跳过');
+  lines.push('输出：' + (p.toSource ? '源文件旁（同名加 _compressed）' : p.dst));
+  if (p.estimated > 0) {
+    lines.push('粗估输出 ~' + fmtBytes(p.estimated) +
+      (p.freeBytes > 0 ? '，目标磁盘可用 ' + fmtBytes(p.freeBytes) : ''));
+  }
+  (p.warnings || []).forEach(w => lines.push('注意：' + w));
+  lines.push('', '确认开始？');
+  return lines.join('\n');
+}
+
+let preflightBusy = false;
+async function startCompress() {
+  const btn = document.getElementById('btnStart');
+  if (btn.dataset.running === 'true') {
+    // 取消当前任务时一并清空队列：否则一个任务被取消，队列还会把后面的接着跑起来。
+    if (taskQueue.length) { appendLog('已清空队列（' + taskQueue.length + ' 项）', 'info'); taskQueue = []; updateQueueBadge(); }
     window.cancelTask();
     return;
   }
+  if (preflightBusy) return;
   const cfg = collectConfig();
   const sizeErr = sizeRangeError(cfg);
   if (sizeErr) { alert(sizeErr); return; }
+
+  if (document.getElementById('chkPreflight').checked) {
+    preflightBusy = true;
+    try {
+      const raw = await window.planCompression(JSON.stringify(cfg));
+      const plan = raw ? JSON.parse(raw) : null;
+      if (!plan) {
+        appendLog('预检不可用，直接开始', 'warn');
+      } else if (plan.error) {
+        alert('参数错误：' + plan.error);
+        return;
+      } else if (plan.files === 0) {
+        alert('没有符合条件的文件，未开始。\n' + (plan.warnings || []).join('\n'));
+        return;
+      } else if (!confirm(formatPlan(plan))) {
+        appendLog('已取消：预检后未开始', 'info');
+        return;
+      }
+    } catch (e) {
+      // 预检只是“多一层确认”，失败不应阻断正常流程。
+      appendLog('预检失败，直接开始：' + (e && e.message ? e.message : e), 'warn');
+    } finally {
+      preflightBusy = false;
+    }
+  }
   window.startWithConfig(JSON.stringify(cfg));
+}
+
+// ===== 任务队列 =====
+// 后端同一时刻只跑一个任务，所以队列只做一件事：当前任务结束后自动接上下一项。
+// 队列里存的是配置快照——排队后再改界面参数，不会污染已经排好的任务。
+let taskQueue = [];
+
+function updateQueueBadge() {
+  const btn = document.getElementById('btnQueue');
+  const txt = document.getElementById('btnQueueText');
+  if (!btn || !txt) return;
+  txt.textContent = taskQueue.length ? '队列 ' + taskQueue.length + ' 项' : '加入队列';
+  btn.title = taskQueue.length
+    ? '队列中 ' + taskQueue.length + ' 项：再点一次清空队列'
+    : '把当前参数加进队列，等当前任务结束后依次执行';
+}
+
+function queueLabel(cfg) {
+  const first = (cfg.srcPaths && cfg.srcPaths.length) ? cfg.srcPaths[0] : '';
+  const name = (first.replace(/[\\/]+$/, '').split(/[\\/]/).pop()) || first || '（未选源）';
+  return name + ' → ' + (cfg.outputToSource ? '源文件旁' : (cfg.dstPath || '（未选输出）'));
+}
+
+document.getElementById('btnQueue').addEventListener('click', () => {
+  if (taskQueue.length) {
+    appendLog('已清空队列（' + taskQueue.length + ' 项）', 'info');
+    taskQueue = [];
+    updateQueueBadge();
+    return;
+  }
+  const cfg = collectConfig();
+  const err = sizeRangeError(cfg);
+  if (err) { alert(err); return; }
+  taskQueue.push({ cfg: cfg, label: queueLabel(cfg) });
+  appendLog('已加入队列：' + queueLabel(cfg) + '（点「开始压缩」后依次执行）', 'info');
+  updateQueueBadge();
 });
+
+// Go 侧任务收尾统一回调这里：先决定要不要接着跑队列，再决定要不要弹窗。
+window.onCompressDone = function (errMsg) {
+  if (errMsg) appendLog('任务结束：' + errMsg, errMsg === '已取消' ? 'warn' : 'error');
+  else appendLog('全部处理完成', 'success');
+  if (taskQueue.length) {
+    const next = taskQueue.shift();
+    updateQueueBadge();
+    appendLog('队列：开始下一项 ' + next.label, 'info');
+    window.startWithConfig(JSON.stringify(next.cfg));
+    return;
+  }
+  if (errMsg) alert('任务结束：' + errMsg);
+  else alert('全部处理完成。');
+};
+
+document.getElementById('btnStart').addEventListener('click', startCompress);
 
 document.getElementById('linkFfmpeg').addEventListener('click', e => { e.preventDefault(); window.openUrl('https://www.gyan.dev/ffmpeg/builds/'); });
 document.getElementById('linkMagick').addEventListener('click', e => { e.preventDefault(); window.openUrl('https://imagemagick.org/download/'); });
@@ -788,6 +927,14 @@ function renderPhotoGrid() {
     grid.appendChild(cell);
   });
   updatePageLabel();
+  // 首次渲染时字体/折叠区可能还没定稿，量到的可用高度偏小，灯箱会只铺两行
+  // 就留下大片空桌。等布局稳定后再量一次；页大小没变就不重画，不会抖动。
+  clearTimeout(gridSettleTimer);
+  gridSettleTimer = setTimeout(() => {
+    if (currentMode !== 'sorter' || photoItems.length === 0) return;
+    const next = measureGrid();
+    if (next && next !== pageSize) relayoutGrid();
+  }, 120);
 }
 
 function loadThumb(imgEl, path) {
@@ -926,7 +1073,7 @@ async function previewTarget(it, dest, dateFmt, byType) {
   return parts.join(sep);
 }
 
-document.getElementById('btnOrganize').addEventListener('click', async () => {
+async function startOrganize() {
   const btn = document.getElementById('btnOrganize');
   // 整理也能取消：按钮在处理中会变成「取消整理」。
   if (btn.dataset.running === 'true') {
@@ -942,6 +1089,7 @@ document.getElementById('btnOrganize').addEventListener('click', async () => {
     dateFmt: dateFmtInput.value.trim(),
     byType: document.getElementById('sorterByType').checked,
     copy: document.getElementById('sorterCopy').checked,
+    cleanEmpty: document.getElementById('chkCleanEmpty').checked,
     paths: paths
   };
   const byPath = new Map(photoItems.map(it => [it.path, it]));
@@ -968,7 +1116,10 @@ document.getElementById('btnOrganize').addEventListener('click', async () => {
     if (noDate) extra.push(noDate + ' 张无有效日期归入「待修复日期」');
     lines.push('', '其中 ' + extra.join('，') + '。');
   }
-  lines.push('', cfg.copy ? '源文件保留在原处。确认开始？' : '移动后这些文件将从源目录消失。确认开始？');
+  if (!cfg.copy && cfg.cleanEmpty) lines.push('', '整理后会清理源目录中的空文件夹（源根目录保留）。');
+  lines.push('', cfg.copy
+    ? '源文件保留在原处；完成后可用「撤销上次整理」回收本次副本。确认开始？'
+    : '移动后这些文件将从源目录消失；完成后可用「撤销上次整理」搬回。确认开始？');
   if (!confirm(lines.join('\n'))) return;
 
   appendLog('开始' + (cfg.copy ? '复制' : '移动') + ' ' + picked.length + ' 张到 ' + dest +
@@ -976,7 +1127,8 @@ document.getElementById('btnOrganize').addEventListener('click', async () => {
   setProgress(0, '整理中…');
   // 按钮状态由 Go 在参数校验通过后设置，避免校验失败时按钮永久停在“整理中…”。
   window.organizePhotos(JSON.stringify(cfg));
-});
+}
+document.getElementById('btnOrganize').addEventListener('click', startOrganize);
 
 // 整理完成/失败/取消回调：Go 侧返回本次成功移动的路径；复制模式下源文件仍在，保留列表。
 window.onOrganizeDone = function(movedPaths, copyMode, canceled) {
@@ -1038,21 +1190,204 @@ document.getElementById('btnDeleteDup').addEventListener('click', async function
   renderPhotoGrid();
 });
 
+// ===== 撤销上次整理 =====
+// 整理完成后 Go 会在归档目录写 .archiveprep/undo-*.json；这里只负责确认与反馈。
+document.getElementById('btnUndoOrganize').addEventListener('click', async () => {
+  const btn = document.getElementById('btnUndoOrganize');
+  if (btn.dataset.running === 'true') return;
+  const dest = document.getElementById('sorterDst').value.trim();
+  if (!dest) { alert('撤销需要先在上方「整理输出」里填归档目录。'); return; }
+  if (!confirm('将撤销「' + dest + '」的上一次整理：\n'
+    + '· 移动模式：把照片搬回原位置（原位置已有同名文件时跳过，绝不覆盖）\n'
+    + '· 复制模式：把上次生成的副本移入回收站（大小已变的副本会跳过，源文件不受影响）\n\n'
+    + '确认？')) return;
+  btn.dataset.running = 'true';
+  btn.textContent = '撤销中…';
+  appendLog('开始撤销上次整理：' + dest, 'info');
+  window.undoLastOrganize(dest);
+});
+
+window.onUndoDone = function(out, errMsg) {
+  const btn = document.getElementById('btnUndoOrganize');
+  btn.dataset.running = 'false';
+  btn.textContent = '撤销上次整理';
+  if (errMsg) {
+    appendLog('撤销失败：' + errMsg, 'error');
+    setProgress(0, '撤销失败');
+    return;
+  }
+  out = out || {};
+  const bits = [];
+  if (out.restored) bits.push('搬回 ' + out.restored + ' 张');
+  if (out.removed) bits.push('副本移入回收站 ' + out.removed + ' 张');
+  if (out.skipped) bits.push('跳过 ' + out.skipped + ' 张');
+  if (out.failed) bits.push('失败 ' + out.failed + ' 张');
+  appendLog('撤销完成：' + (bits.join('，') || '没有需要处理的文件'), out.failed ? 'warn' : 'success');
+  (out.details || []).forEach(d => appendLog('  · ' + d, 'info'));
+  setProgress(100, '撤销完成');
+  // 源文件回来了：若整理源还在，重扫一次让灯箱同步（Go 侧已先放开 running）。
+  if (document.getElementById('sorterSrc').value.trim()) {
+    document.getElementById('btnScan').click();
+  }
+};
+
 // 大图预览：灯箱里看一张放大的印样。
 // Go 侧要按原图重采样，通常要几百毫秒，所以先开灯箱显示"载入中"。
 // previewToken 用来作废上一次的轮询：连点两张时，先返回的旧图不能盖掉新图。
 let previewToken = 0;
+let previewIndex = -1;
+
+// 缩放/平移只改 transform：重排会让大图在缩放时抖动，也会把顶栏按钮挤走。
+const zoom = { s: 1, x: 0, y: 0 };
+const ZOOM_MIN = 1, ZOOM_MAX = 8;
+
+function previewEl() {
+  const video = document.getElementById('previewVideo');
+  if (video && !video.hidden) return video;
+  return document.getElementById('previewImg');
+}
+
+function applyZoom() {
+  const el = previewEl();
+  if (el) el.style.transform = 'translate(' + zoom.x + 'px,' + zoom.y + 'px) scale(' + zoom.s + ')';
+  const zl = document.getElementById('previewZoom');
+  if (zl) zl.textContent = Math.round(zoom.s * 100) + '%';
+}
+
+function resetZoom() {
+  zoom.s = 1; zoom.x = 0; zoom.y = 0;
+  const img = document.getElementById('previewImg');
+  const video = document.getElementById('previewVideo');
+  if (img) img.style.transform = '';
+  if (video) video.style.transform = '';
+  const zl = document.getElementById('previewZoom');
+  if (zl) zl.textContent = '100%';
+}
+
+// zoomAt 以某个屏幕坐标为锚点缩放：放大时“鼠标下的那一点”保持不动。
+function zoomAt(next, cx, cy) {
+  next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+  if (next === zoom.s) return;
+  const stage = document.getElementById('previewStage');
+  if (!stage) return;
+  const r = stage.getBoundingClientRect();
+  const ox = cx - (r.left + r.width / 2);
+  const oy = cy - (r.top + r.height / 2);
+  const k = next / zoom.s;
+  zoom.x = ox - k * (ox - zoom.x);
+  zoom.y = oy - k * (oy - zoom.y);
+  zoom.s = next;
+  if (zoom.s === 1) { zoom.x = 0; zoom.y = 0; } // 回到 1x 就居中，免得残留偏移
+  applyZoom();
+}
+
+function zoomCenter(factor) {
+  zoomAt(zoom.s * factor, window.innerWidth / 2, window.innerHeight / 2);
+}
+
+function updatePreviewCount() {
+  const el = document.getElementById('previewCount');
+  if (!el) return;
+  el.textContent = previewIndex >= 0 ? (previewIndex + 1) + ' / ' + photoItems.length : '';
+}
+
+// 实况（Live Photo）：只有配对到同名视频时按钮才出现。
+function liveAutoplayOn() {
+  const el = document.getElementById('chkLiveAutoplay');
+  return !!(el && el.checked);
+}
+
+function updateLiveButton(it) {
+  const btn = document.getElementById('btnPreviewLive');
+  if (!btn) return;
+  btn.classList.remove('playing');
+  btn.hidden = !(it && it.live);
+  btn.title = it && it.live ? '播放实况（L）' : '';
+  // 自动播放放在缩略图之后：先让人看到照片，再动起来更自然。
+  if (it && it.live && liveAutoplayOn()) {
+    const token = previewToken;
+    setTimeout(() => { if (token === previewToken && previewIndex >= 0) playLive(); }, 280);
+  }
+}
+
+function stopLive() {
+  const video = document.getElementById('previewVideo');
+  if (video) {
+    try { video.pause(); } catch (e) { /* 忽略：还没载入时 pause 会抛 */ }
+    video.hidden = true;
+  }
+  const img = document.getElementById('previewImg');
+  if (img) img.hidden = false;
+  const btn = document.getElementById('btnPreviewLive');
+  if (btn) btn.classList.remove('playing');
+}
+
+async function playLive() {
+  const it = photoItems[previewIndex];
+  if (!it || !it.live) return;
+  const video = document.getElementById('previewVideo');
+  const img = document.getElementById('previewImg');
+  const status = document.getElementById('previewStatus');
+  const btn = document.getElementById('btnPreviewLive');
+  if (!video || !img) return;
+  if (!video.hidden && !video.paused) { video.pause(); return; }
+
+  status.textContent = '准备实况…';
+  status.classList.remove('idle');
+  let res = null;
+  try {
+    const raw = await window.getLiveVideo(it.path);
+    res = raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    res = null;
+  }
+  if (!res || res.error || !res.url) {
+    const msg = (res && res.error) || '实况不可用';
+    status.textContent = msg;
+    appendLog('实况播放失败：' + msg, 'warn');
+    return;
+  }
+  video.src = res.url;
+  video.hidden = false;
+  img.hidden = true;
+  video.onended = () => { stopLive(); updatePreviewStatus(); };
+  status.classList.add('idle');
+  if (btn) btn.classList.add('playing');
+  if (res.note) appendLog('实况：' + res.note, 'info');
+  try { await video.play(); } catch (e) { /* 自动播放被拦时用户可以再点一次 */ }
+}
+
+function updatePreviewStatus() {
+  const status = document.getElementById('previewStatus');
+  if (status) status.classList.add('idle');
+}
 
 function previewPhoto(it) {
+  previewIndex = photoItems.findIndex(x => x.path === it.path);
+  updatePreviewNav();
+  updatePreviewCount();
   const token = ++previewToken;
   const overlay = document.getElementById('previewOverlay');
   const img = document.getElementById('previewImg');
   const status = document.getElementById('previewStatus');
-  document.getElementById('previewName').textContent = it.name;
-  img.removeAttribute('src');
-  status.textContent = '载入中…';
-  status.classList.remove('idle');
+  const nameEl = document.getElementById('previewName');
+
+  stopLive();
+  resetZoom();
+  if (img) {
+    img.removeAttribute('src');
+    img.hidden = false;
+  }
+  if (nameEl) {
+    nameEl.textContent = it.name;
+    nameEl.title = it.path || it.name;
+  }
+  if (status) {
+    status.textContent = '载入中…';
+    status.classList.remove('idle');
+  }
   overlay.classList.remove('hidden');
+  updateLiveButton(it);
 
   let tries = 0;
   const tick = async () => {
@@ -1062,24 +1397,92 @@ function previewPhoto(it) {
     if (token !== previewToken) return; // 期间又打开了别的照片
     if (url) {
       img.src = url;
-      status.classList.add('idle');
+      if (status) status.classList.add('idle');
     } else if (tries++ < 40) {
       setTimeout(tick, 250);
-    } else {
+    } else if (status) {
       status.textContent = '没有可用的预览';
     }
   };
   tick();
 }
-document.getElementById('btnPreviewClose').addEventListener('click', () => {
+
+function closePreview() {
   previewToken++;
+  previewIndex = -1;
+  stopLive();
+  resetZoom();
+  const v = document.getElementById('previewVideo');
+  if (v) v.removeAttribute('src');
   document.getElementById('previewOverlay').classList.add('hidden');
-});
-document.getElementById('previewOverlay').addEventListener('click', e => {
-  if (e.target.id !== 'previewOverlay') return;
-  previewToken++;
-  document.getElementById('previewOverlay').classList.add('hidden');
-});
+}
+
+// 灯箱里直接翻上一张/下一张；到头就停住（不循环，避免看串）。
+function updatePreviewNav() {
+  const prev = document.getElementById('btnPreviewPrev');
+  const next = document.getElementById('btnPreviewNext');
+  if (!prev || !next) return;
+  prev.disabled = previewIndex <= 0;
+  next.disabled = previewIndex < 0 || previewIndex >= photoItems.length - 1;
+}
+
+function stepPreview(delta) {
+  if (previewIndex < 0) return;
+  const next = previewIndex + delta;
+  if (next < 0 || next >= photoItems.length) return;
+  previewPhoto(photoItems[next]);
+}
+
+document.getElementById('btnPreviewPrev').addEventListener('click', () => stepPreview(-1));
+document.getElementById('btnPreviewNext').addEventListener('click', () => stepPreview(1));
+document.getElementById('btnPreviewClose').addEventListener('click', closePreview);
+document.getElementById('btnPreviewLive').addEventListener('click', playLive);
+
+// 滚轮缩放：以鼠标位置为锚点；ctrl+滚轮同效（触控板捏合会带 ctrlKey）。
+(function bindPreviewZoom() {
+  const stage = document.getElementById('previewStage');
+  if (!stage) return;
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    zoomAt(zoom.s * step, e.clientX, e.clientY);
+  }, { passive: false });
+
+  stage.addEventListener('dblclick', e => {
+    e.preventDefault();
+    if (zoom.s > 1.01) resetZoom();
+    else zoomAt(2.5, e.clientX, e.clientY);
+  });
+
+  // 放大后拖动平移：只在真的拖动时改坐标，单纯点击仍可关闭灯箱。
+  let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  stage.addEventListener('mousedown', e => {
+    if (zoom.s <= 1.01 || e.button !== 0) return;
+    dragging = true; moved = false;
+    sx = e.clientX; sy = e.clientY; ox = zoom.x; oy = zoom.y;
+    stage.classList.add('dragging');
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    zoom.x = ox + dx; zoom.y = oy + dy;
+    applyZoom();
+  });
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList.remove('dragging');
+    if (moved) stage.dataset.justDragged = '1';
+    setTimeout(() => { delete stage.dataset.justDragged; }, 60);
+  });
+  // 点空白处关闭：1x 且不是拖完松开的那一下，避免误关。
+  stage.addEventListener('click', e => {
+    if (e.target !== stage || zoom.s > 1.01 || stage.dataset.justDragged) return;
+    closePreview();
+  });
+})();
 
 // ===== 辅助函数（压缩模式） =====
 function setSrcPath(path) {
@@ -1128,39 +1531,15 @@ function mbToBytes(id) {
   return Math.round(v * 1024 * 1024);
 }
 
-// 大小上下限按类型各自校验：填反了在前端就提示，不等到 Go 侧再弹错。
-function sizeRangeError(cfg) {
-  const rows = [
-    ['图片', cfg.imageMinSize, cfg.imageMaxSize],
-    ['RAW', cfg.rawMinSize, cfg.rawMaxSize],
-    ['视频', cfg.videoMinSize, cfg.videoMaxSize],
-    ['音频', cfg.audioMinSize, cfg.audioMaxSize],
-  ];
-  for (const [name, lo, hi] of rows) {
-    if (hi > 0 && lo > hi) return name + '的最小文件大小不能大于最大文件大小';
-  }
-  return '';
-}
-
 function collectConfig() {
   const enabledExts = {};
-  const customKind = {};
   const ffmpegOk = ffmpegAvailable();
-  // 缺 ffmpeg 时视频/音频不该入队：界面上它们已置灰，若仍按勾选态提交，
+  // 缺 ffmpeg 时视频不该入队：界面上它已置灰，若仍按勾选态提交，
   // 整批文件会在运行时逐个报“未找到 ffmpeg”，最后以失败收场。
-  const skipKind = kind => !ffmpegOk && (kind === 'video' || kind === 'audio');
+  const skipKind = kind => !ffmpegOk && kind === 'video';
   document.querySelectorAll('.ext-box input:checked').forEach(cb => {
     if (skipKind(cb.dataset.kind)) return;
     enabledExts[cb.dataset.ext] = true;
-  });
-  document.querySelectorAll('.ext-custom-input').forEach(inp => {
-    const kind = inp.dataset.kind;
-    if (skipKind(kind)) return;
-    inp.value.split(',').forEach(e => {
-      e = e.trim().toLowerCase();
-      if (e && !e.startsWith('.')) e = '.' + e;
-      if (e) { enabledExts[e] = true; customKind[e] = kind; }
-    });
   });
 
   const excludePresets = [];
@@ -1174,7 +1553,6 @@ function collectConfig() {
   const imgOn = kindOn('image');
   const rawOn = kindOn('raw');
   const vidOn = kindOn('video');
-  const audOn = kindOn('audio');
 
   const hw = navigator.hardwareConcurrency || 4;
   const workers = Math.max(2, Math.min(8, hw - 2));
@@ -1188,6 +1566,7 @@ function collectConfig() {
     ratio: parseInt(document.getElementById('ratioSlider').value) / 100,
     quality: parseInt(document.getElementById('qualitySlider').value),
     maxDim: parseInt(document.getElementById('maxSlider').value),
+    videoMaxDim: parseInt(document.getElementById('videoMaxSlider').value) || 0,
     recursive: document.getElementById('chkRecursive').checked,
     overwrite: document.getElementById('chkOverwrite').checked,
     preserveStructure: document.getElementById('chkPreserveStructure').checked,
@@ -1196,17 +1575,11 @@ function collectConfig() {
     enableImage: imgOn,
     enableRaw: rawOn,
     enableVideo: vidOn,
-    enableAudio: audOn,
     enabledExts: enabledExts,
-    customKind: customKind,
+    // 只保留「小于多少就不处理」的门槛：上限在批量压缩里几乎没有正当用途，
+    // 却很容易被填成“什么都不压”。RAW 与静态图共用图片门槛。
     imageMinSize: mbToBytes('imgMinSize'),
-    imageMaxSize: mbToBytes('imgMaxSize'),
-    rawMinSize: mbToBytes('rawMinSize'),
-    rawMaxSize: mbToBytes('rawMaxSize'),
     videoMinSize: mbToBytes('vidMinSize'),
-    videoMaxSize: mbToBytes('vidMaxSize'),
-    audioMinSize: mbToBytes('audMinSize'),
-    audioMaxSize: mbToBytes('audMaxSize'),
     // Go 侧字段是 time.Time：必须传 RFC3339 字符串或 null，传数字会直接反序列化失败。
     // 日期输入按本地时间解析；截止时间加一天以包含所选日期的整天。
     modifiedAfter: isoOrNull(document.getElementById('dateFrom').value, 0),
@@ -1216,8 +1589,6 @@ function collectConfig() {
     excludePatterns: excludePatterns,
     videoCRF: parseInt(document.getElementById('crfSlider').value),
     videoAudioCopy: document.getElementById('chkAudioCopy').checked,
-    audioFormat: document.getElementById('audioFormat').value,
-    audioBitrate: parseInt(document.getElementById('audioBitrate').value),
     imageFormat: document.getElementById('imageFormat').value,
     // 元数据：默认全保留；关掉「保留文件时间」时校准无意义，提交时一并置 false。
     keepShootInfo: document.getElementById('chkKeepShootInfo').checked,
@@ -1241,8 +1612,10 @@ window.buildSettingsIni = function() {
   kv('quality', document.getElementById('qualitySlider').value);
   kv('max', document.getElementById('maxSlider').value);
   kv('video_crf', document.getElementById('crfSlider').value);
+  kv('video_max', document.getElementById('videoMaxSlider').value);
   kv('recursive', checked('chkRecursive'));
   kv('overwrite', checked('chkOverwrite'));
+  kv('preflight', checked('chkPreflight'));
   kv('preserve_structure', checked('chkPreserveStructure'));
   kv('output_to_source', checked('chkOutputToSource'));
   kv('meta_shoot_info', checked('chkKeepShootInfo'));
@@ -1251,20 +1624,16 @@ window.buildSettingsIni = function() {
   kv('audio_copy', checked('chkAudioCopy'));
   kv('exclude_archive', checked('chkExcludeArchive'));
   kv('exclude_cache', checked('chkExcludeCache'));
-  // 文件大小按类型各存一组；旧版的 filter_min_mb / filter_max_mb 只读不写（见 Go 侧迁移）。
-  [['image', 'img'], ['raw', 'raw'], ['video', 'vid'], ['audio', 'aud']].forEach(([kind, prefix]) => {
-    kv('filter_' + kind + '_min_mb', document.getElementById(prefix + 'MinSize').value || '0');
-    kv('filter_' + kind + '_max_mb', document.getElementById(prefix + 'MaxSize').value || '0');
-  });
+  // 体积门槛：图片与视频各一个；旧版的 filter_*_max_mb 只读不写（见 Go 侧迁移）。
+  kv('filter_image_min_mb', document.getElementById('imgMinSize').value || '0');
+  kv('filter_video_min_mb', document.getElementById('vidMinSize').value || '0');
   kv('filter_name', document.getElementById('namePattern').value);
   kv('filter_date_from', document.getElementById('dateFrom').value);
   kv('filter_date_to', document.getElementById('dateTo').value);
   kv('exclude_rules', document.getElementById('excludeRules').value);
   kv('image_format', document.getElementById('imageFormat').value);
-  kv('audio_format', document.getElementById('audioFormat').value);
-  kv('audio_bitrate', document.getElementById('audioBitrate').value);
 
-  ['image', 'raw', 'video', 'audio'].forEach(kind => {
+  ['image', 'raw', 'video'].forEach(kind => {
     const g = document.getElementById('ext_group_' + kind);
     const parts = [];
     g.querySelectorAll('.ext-box input').forEach(cb => {
@@ -1272,8 +1641,6 @@ window.buildSettingsIni = function() {
     });
     kv('exts_' + kind, 'v2:' + parts.join(','));
     kv('enable_' + kind, g.querySelectorAll('.ext-box input:checked').length > 0 ? '1' : '0');
-    const custom = g.querySelector('.ext-custom-input');
-    if (custom) kv('custom_' + kind, custom.value);
   });
 
   ['ffmpeg', 'ffprobe', 'dcraw', 'magick'].forEach(key => {
@@ -1297,8 +1664,48 @@ window.buildSettingsIni = function() {
   kv('sorter_bytype', checked('sorterByType'));
   kv('sorter_copy', checked('sorterCopy'));
   kv('sorter_recursive', checked('sorterRecursive'));
+  kv('sorter_clean_empty', checked('chkCleanEmpty'));
+  kv('sorter_live_autoplay', checked('chkLiveAutoplay'));
   return lines.join('\n');
 };
+
+// ===== 快捷键 =====
+// Ctrl/Cmd+Enter：按当前模式开始（预检仍会弹确认，误触不会直接跑）。
+// 灯箱大图里：←/↑ 上一张，→/↓ 或空格 下一张，+/- 缩放，0 复位，L 实况，Esc 关闭。
+document.addEventListener('keydown', e => {
+  const overlay = document.getElementById('previewOverlay');
+  const previewOpen = overlay && !overlay.classList.contains('hidden');
+  if (previewOpen) {
+    // 实况正在播放时，空格留给“播放/暂停”，否则按用户直觉当作“下一张”。
+    const video = document.getElementById('previewVideo');
+    const livePlaying = video && !video.hidden;
+    if (e.key === 'Escape') { e.preventDefault(); closePreview(); return; }
+    if (e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      if (livePlaying) { if (video.paused) video.play().catch(() => {}); else video.pause(); }
+      else stepPreview(1);
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') {
+      e.preventDefault(); stepPreview(1); return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+      e.preventDefault(); stepPreview(-1); return;
+    }
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomCenter(1.25); return; }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomCenter(1 / 1.25); return; }
+    if (e.key === '0') { e.preventDefault(); resetZoom(); return; }
+    if (e.key === 'l' || e.key === 'L') { e.preventDefault(); playLive(); return; }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    const id = currentMode === 'compress' ? 'btnStart' : 'btnOrganize';
+    if (document.getElementById(id).dataset.running === 'true') return;
+    e.preventDefault();
+    if (currentMode === 'compress') startCompress();
+    else startOrganize();
+  }
+});
 
 // ===== 初始化 =====
 // 只初始化一次：即使将来注入时机变化导致 appInit 被再次触发也不会重复设置。

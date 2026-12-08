@@ -11,7 +11,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
+
+// tempOutputSeq 给并发转码的临时文件编号，避免同一目录下同名目标撞车。
+var tempOutputSeq atomic.Int64
 
 // fileProgressReporter 是 Reporter 的可选扩展：报告单个文件的处理进度（0-100）。
 type fileProgressReporter interface {
@@ -63,9 +67,11 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 		return res
 	}
 
+	// 输出先写临时文件：ffmpeg 被迫中断时不会留下“看似完成”的半截 mp4。
+	out := partialMediaPath(dstFile)
 	total := probeDuration(ctx, tools.FFprobe, srcFile)
 
-	cmd := exec.CommandContext(ctx, tools.FFmpeg, buildFFmpegArgs(cfg, srcFile, dstFile)...)
+	cmd := exec.CommandContext(ctx, tools.FFmpeg, buildFFmpegArgs(cfg, srcFile, out)...)
 	hideConsole(cmd)
 
 	stdout, err := cmd.StdoutPipe()
@@ -107,7 +113,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
-			discardPartial(dstFile)
+			discardPartial(out)
 			res.err = errors.New("已取消")
 			return res
 		}
@@ -118,9 +124,10 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 		// “音频直接复制”遇到源音频编码不被 MP4 容器支持（如 opus/flac）时，
 		// 自动回退为音频重新编码，避免用户逐个文件看到失败。
 		if cfg.VideoAudioCopy && audioCopyUnsupported(msg) {
+			discardPartial(out)
 			backup := cfg.VideoAudioCopy
 			cfg.VideoAudioCopy = false
-			retryArgs := buildFFmpegArgs(cfg, srcFile, dstFile)
+			retryArgs := buildFFmpegArgs(cfg, srcFile, out)
 			cfg.VideoAudioCopy = backup
 
 			cmd2 := exec.CommandContext(ctx, tools.FFmpeg, retryArgs...)
@@ -129,7 +136,7 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 			var errBuf2 bytes.Buffer
 			cmd2.Stderr = &errBuf2
 			if err := cmd2.Start(); err != nil {
-				discardPartial(dstFile)
+				discardPartial(out)
 				res.err = fmt.Errorf("ffmpeg 重试启动失败: %v", err)
 				return res
 			}
@@ -141,6 +148,10 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 				}
 			}
 			if err := cmd2.Wait(); err == nil {
+				if err := commitMedia(out, dstFile); err != nil {
+					res.err = err
+					return res
+				}
 				if dstInfo, err := os.Stat(dstFile); err == nil {
 					res.saved = srcInfo.Size() - dstInfo.Size()
 				}
@@ -150,15 +161,19 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 				res.note = "音频已重新编码（源音频编码不被 MP4 容器支持）"
 				return res
 			}
-			discardPartial(dstFile)
+			discardPartial(out)
 			res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg+"\n"+errBuf2.String(), 4))
 			return res
 		}
-		discardPartial(dstFile)
+		discardPartial(out)
 		res.err = fmt.Errorf("ffmpeg 失败: %s", firstLines(msg, 4))
 		return res
 	}
 
+	if err := commitMedia(out, dstFile); err != nil {
+		res.err = err
+		return res
+	}
 	if dstInfo, err := os.Stat(dstFile); err == nil {
 		res.saved = srcInfo.Size() - dstInfo.Size()
 	}
@@ -166,6 +181,23 @@ func processVideo(ctx context.Context, srcFile, dstFile string, cfg Config, tool
 		reportWarn(rep, err.Error())
 	}
 	return res
+}
+
+// partialMediaPath 生成 ffmpeg 的临时输出路径。扩展名必须保留：
+// ffmpeg 是按扩展名选容器的，去掉 .mp4 会写不出来。
+func partialMediaPath(dst string) string {
+	ext := filepath.Ext(dst)
+	base := strings.TrimSuffix(filepath.Base(dst), ext)
+	return filepath.Join(filepath.Dir(dst), fmt.Sprintf(".%s.ap-%d%s", base, tempOutputSeq.Add(1), ext))
+}
+
+// commitMedia 把临时输出原子改名为最终文件。
+func commitMedia(tmp, dst string) error {
+	if err := os.Rename(tmp, dst); err != nil {
+		discardPartial(tmp)
+		return fmt.Errorf("写入输出文件失败: %v", err)
+	}
+	return nil
 }
 
 // audioCopyUnsupported 判断 ffmpeg 报错是否属于「-c:a copy 的源音频装不进 MP4 容器」。
@@ -194,9 +226,9 @@ func audioCopyUnsupported(msg string) bool {
 func buildFFmpegArgs(cfg Config, src, dst string) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src}
 
-	if cfg.MaxDim > 0 {
+	if cfg.VideoMaxDim > 0 {
 		args = append(args, "-vf",
-			fmt.Sprintf("scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2", cfg.MaxDim, cfg.MaxDim))
+			fmt.Sprintf("scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2", cfg.VideoMaxDim, cfg.VideoMaxDim))
 	}
 
 	crf := cfg.VideoCRF
@@ -217,12 +249,9 @@ func buildFFmpegArgs(cfg Config, src, dst string) []string {
 	if cfg.VideoAudioCopy {
 		args = append(args, "-c:a", "copy")
 	} else {
-		args = append(args, "-c:a", "aac")
-		if br := cfg.AudioBitrate; br > 0 {
-			args = append(args, "-b:a", strconv.Itoa(br)+"k")
-		} else {
-			args = append(args, "-b:a", "128k")
-		}
+		// 音轨固定 128k：视频里的声音不是本次要调的变量，
+		// 多一个码率旋钮只会增加“这到底管谁”的解释成本。
+		args = append(args, "-c:a", "aac", "-b:a", "128k")
 	}
 
 	args = append(args, "-progress", "pipe:1", "-nostats")
