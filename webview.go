@@ -37,6 +37,7 @@ type webviewReporter struct {
 	total               int
 	ok, skipped, failed int
 	start               time.Time
+	summary             string // 收尾那句话，窗口在后台时用它做托盘提示
 }
 
 func (r *webviewReporter) OnStart(total int) {
@@ -124,7 +125,18 @@ func (r *webviewReporter) OnFinish(stats Stats) {
 	}
 	text = fmt.Sprintf("完成：成功 %d · 跳过 %d · 失败 %d · 节省 %s",
 		stats.OK, stats.Skipped, stats.Failed, humanBytes(stats.Saved))
+	// 窗口可能已经缩到任务栏或托盘里：这一句要能当托盘提示用，别太长。
+	r.mu.Lock()
+	r.summary = text
+	r.mu.Unlock()
 	r.eval(fmt.Sprintf("setProgress(100, %s)", jsStr(text)))
+}
+
+// summaryText 返回本次任务的收尾摘要，供后台提示（托盘气泡 / 任务栏闪烁）使用。
+func (r *webviewReporter) summaryText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.summary
 }
 
 func (r *webviewReporter) eval(js string) {
@@ -162,8 +174,15 @@ func runWebviewGUI() error {
 	}
 	defer w.Destroy()
 
+	// 接管关闭按钮：压缩/整理跑到一半点 × 只把窗口缩起来，不杀任务。
+	// 必须在 Run() 之前完成替换，原生消息循环一旦跑起来就换不动了。
+	uiWindow = w
+	installCloseHook()
+
 	w.SetTitle(fmt.Sprintf("ArchivePrep v%s", version))
 	w.SetSize(1000, 780, webview.HintNone)
+	// 上次关窗时的窗口大小与最大化状态；没有记录就用上面的默认值。
+	restoreSavedGeometry()
 
 	// 将 CSS 和 JS 内联到 HTML 中，避免注入时机问题。
 	fullHTML := buildFullHTML()
@@ -180,13 +199,26 @@ func runWebviewGUI() error {
 		"openOut":         func() { openOutWebview(w) },
 		"startWithConfig": func(cfgJSON string) { startWithConfigWebview(w, cfgJSON) },
 		"planCompression": func(cfgJSON string) string { return planCompressionWebview(cfgJSON) },
-		"cancelTask":      func() { cancelCurrentTask(w) },
-		"openUrl":         func(url string) { openURL(url) },
-		"onDropFiles":     func(paths []string) { onDropFilesWebview(w, paths) },
-		"browseTool":      func(toolKey string) string { return browseToolWebview(w, toolKey) },
-		"openOutDir":      func(dir string) { openOutDir(dir) },
-		"getSrcDir":       func() string { return getSrcDir() },
-		"saveSettings":    func(ini string) { saveSettings(ini) },
+		// 压缩模式的灯箱：把本次会处理的图片列出来（只读，不落盘）。
+		"previewCompressSources": func(cfgJSON string) string { return previewCompressSources(cfgJSON) },
+		"cancelTask":             func() { cancelCurrentTask(w) },
+		"openUrl":                func(url string) { openURL(url) },
+		"onDropFiles":            func(paths []string) { onDropFilesWebview(w, paths) },
+		"browseTool":             func(toolKey string) string { return browseToolWebview(w, toolKey) },
+		"openOutDir":             func(dir string) { openOutDir(dir) },
+		// 设置页：存储与关于。缓存只删本程序自己的目录，不碰用户文件。
+		"getCacheInfo": func() string { return cacheInfoJSON() },
+		"cleanCache":   func() string { return cleanCaches() },
+		"openDataDir":  func() { openFolder(appDataDir()) },
+		"getAppInfo":   func() string { return appInfoJSON() },
+		"quitApp":      func() { requestRealQuit() },
+		"getSrcDir":    func() string { return getSrcDir() },
+		"saveSettings": func(ini string) { saveSettings(ini) },
+		// 关闭按钮行为：勾选「收到托盘」后立即生效，不必等下次启动。
+		"applyCloseMode": func(toTray bool) {
+			applyCloseTrayMode(toTray)
+			setSettingValue("close_to_tray", map[bool]string{true: "1", false: "0"}[toTray])
+		},
 		// 整理模式
 		"scanPhotos":       func(src string, recursive bool) string { return scanPhotosWebview(w, src, recursive) },
 		"organizePhotos":   func(cfgJSON string) { organizePhotosWebview(w, cfgJSON) },
@@ -194,8 +226,19 @@ func runWebviewGUI() error {
 		"deleteDuplicates": func(pathsJSON string) string { return deleteDuplicatesWebview(w, pathsJSON) },
 		"getThumb":         func(path string) string { return getThumbWebview(w, path) },
 		"getLargeThumb":    func(path string) string { return getLargeThumbWebview(w, path) },
-		"getLiveVideo":     func(path string) string { return getLiveVideoWebview(path) },
-		"openFolder":       func(path string) { openFolder(path) },
+		// 切换分页时告诉后端“这一页才是可见的”，丢弃上一页还在排队的解码任务。
+		"setThumbScope": func(paths []string) { wvState.thumbs.SetActive(paths) },
+		// 已确认解不开时立即告知界面，省掉等待轮询超时。
+		"thumbFailed":   func(path string) bool { return wvState.thumbs.Failed(path) },
+		"previewFailed": func(path string) bool { return wvState.thumbsBig.Failed(path) },
+		// 灯箱打开时预热前后几张，翻页（空格/方向键）就不用等解码。
+		"warmPreview": func(paths []string) {
+			for _, p := range paths {
+				wvState.thumbsBig.Request(p)
+			}
+		},
+		"getLiveVideo": func(path string) string { return getLiveVideoWebview(path) },
+		"openFolder":   func(path string) { openFolder(path) },
 		// 日期目录格式的实时预览（用真实的日期渲染，保证与落盘一致）
 		"previewDateFmt": func(pattern, date string) string { return previewDateFmt(pattern, date) },
 		"inspectDateFmt": func(pattern, date string) string {
@@ -249,6 +292,10 @@ type webviewState struct {
 }
 
 var wvState = &webviewState{}
+
+// uiWindow 是主窗口。关闭行为的接管（见 winclose_windows.go）在窗口创建后
+// 立即发生，那时前端还没初始化，拿不到 wvState.w，所以单独存一份。
+var uiWindow webview.WebView
 
 func onWebviewInit(w webview.WebView) {
 	w.Eval("appendLog('程序启动', 'info')")
@@ -353,24 +400,44 @@ func loadSettingsWebview(w webview.WebView) {
 	})
 }
 
-// settingsPath 返回设置文件的主路径：程序所在目录。
-// 之前用相对路径 "settings.ini" 依赖“工作目录”，从快捷方式或资源管理器启动时
-// 工作目录可能是别处，设置就会看起来“记不住”。exe 目录不可写时下面各函数回退到工作目录。
+// settingsPath 返回设置文件的主路径：%LOCALAPPDATA%\ArchivePrep\settings.ini。
+//
+// 为什么不再放 exe 旁边：程序装在 Program Files 或只读目录时写不进去，
+// 用户会看到“明明改过，下次又变回去了”。数据目录本来就存缩略图缓存和断点日志，
+// 设置、缓存、工具路径各占一处会让“备份/清理”变成三件事，现在统一到一个目录。
+// 旧版放在 exe 旁边或工作目录里的那份仍然能读，见 readSettingsFile。
 func settingsPath() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "settings.ini"
+	return filepath.Join(appDataDir(), "settings.ini")
+}
+
+// legacySettingsPaths 是旧版可能留下 settings.ini 的位置（按优先级）。
+func legacySettingsPaths() []string {
+	var out []string
+	if exe, err := os.Executable(); err == nil {
+		out = append(out, filepath.Join(filepath.Dir(exe), "settings.ini"))
 	}
-	return filepath.Join(filepath.Dir(exe), "settings.ini")
+	out = append(out, "settings.ini")
+	return out
 }
 
 // readSettingsFile 读取 settings.ini 全部内容（不存在时返回空串）。
-// 先读 exe 目录，再兼容旧版放在工作目录里的那份。
+// 新位置没有时把旧位置那份搬过来：只在第一次读到时写一次，
+// 之后所有读写都只认数据目录，不会出现“两处各有一半设置”的分裂状态。
 func readSettingsFile() string {
-	for _, p := range []string{settingsPath(), "settings.ini"} {
-		if data, err := os.ReadFile(p); err == nil {
-			return string(data)
+	if data, err := os.ReadFile(settingsPath()); err == nil {
+		return string(data)
+	}
+	cur := filepath.Clean(settingsPath())
+	for _, p := range legacySettingsPaths() {
+		if filepath.Clean(p) == cur {
+			continue
 		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		_ = os.WriteFile(settingsPath(), data, 0644)
+		return string(data)
 	}
 	return ""
 }
@@ -378,17 +445,7 @@ func readSettingsFile() string {
 // settingValue 从 settings.ini 里取某个键的值（不存在返回空串）。
 // 供“任务之外也要用到工具路径”的场景使用，例如灯箱播放实况需要 ffmpeg。
 func settingValue(key string) string {
-	data := readSettingsFile()
-	if data == "" {
-		return ""
-	}
-	for _, line := range strings.Split(data, "\n") {
-		k, v, ok := splitIniLine(line)
-		if ok && k == key {
-			return v
-		}
-	}
-	return ""
+	return iniValue(readSettingsFile(), key)
 }
 
 // splitIniLine 把 "key=value" 拆为两段；value 可含 "="。
@@ -405,12 +462,58 @@ func saveSettings(ini string) {
 	if strings.TrimSpace(ini) == "" {
 		return
 	}
-	data := []byte(ini + "\n")
+	body := strings.TrimRight(ini, "\r\n")
+	// 窗口尺寸/最大化由原生侧单独写（只有它知道真实像素），前端整份重写时
+	// 要把这几行带过来，否则用户改一个复选框就把窗口记忆抹掉了。
+	prev := readSettingsFile()
+	for _, key := range windowSettingKeys {
+		if iniHasKey(body, key) {
+			continue
+		}
+		if v := iniValue(prev, key); v != "" {
+			body += "\n" + key + "=" + v
+		}
+	}
+	data := []byte(body + "\n")
 	if err := os.WriteFile(settingsPath(), data, 0644); err == nil {
 		return
 	}
-	// exe 目录只读（例如放在 Program Files）：退回工作目录，至少这次能记住。
+	// 数据目录也写不进去（极少见：权限被策略限制）：退回工作目录，至少这次能记住。
 	_ = os.WriteFile("settings.ini", data, 0644)
+}
+
+// windowSettingKeys 由原生窗口代码维护，前端不产生也不该覆盖。
+var windowSettingKeys = []string{"window_max", "window_w", "window_h"}
+
+// iniHasKey 判断 ini 文本里是否已经有这个键。
+func iniHasKey(ini, key string) bool {
+	for _, line := range strings.Split(ini, "\n") {
+		if k, _, ok := splitIniLine(line); ok && k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// iniValue 在 ini 文本里取某个键的值（没有返回空串）。
+func iniValue(ini, key string) string {
+	for _, line := range strings.Split(ini, "\n") {
+		if k, v, ok := splitIniLine(line); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// setSettingValue 只更新 settings.ini 里的一行，其余内容原样保留。
+// 「关闭时收到托盘」这种勾了就该记住的开关不能等下一次开任务才落盘；
+// 但也不该让前端为它重写整份配置——那会把还没恢复完的输入框值一起写进去
+// （例如源目录会被清空）。所以按行替换，只动这一个键。
+func setSettingValue(key, val string) {
+	body := upsertSettingLine(readSettingsFile(), key, val)
+	if err := os.WriteFile(settingsPath(), []byte(body), 0644); err != nil {
+		_ = os.WriteFile("settings.ini", []byte(body), 0644)
+	}
 }
 
 // sliderSetupJS 生成滑块初始化脚本。val 必须是纯数字，label 可带单位；
@@ -487,6 +590,11 @@ func applySettings(w webview.WebView, data string) {
 			}
 		case "preflight":
 			w.Eval(fmt.Sprintf("document.getElementById('chkPreflight').checked = %s == '1';", val))
+		case "close_to_tray":
+			// 窗口行为：勾上之后点 × 一律缩到托盘（退出走图标右键菜单）。
+			on := strings.TrimSpace(val) == "1"
+			w.Eval(fmt.Sprintf("var c=document.getElementById('chkCloseToTray'); if(c){c.checked = %t;}", on))
+			applyCloseTrayMode(on)
 		case "recursive":
 			w.Eval(fmt.Sprintf("document.getElementById('chkRecursive').checked = %s == '1';", val))
 		case "overwrite":
@@ -597,6 +705,14 @@ func applySettings(w webview.WebView, data string) {
 			w.Eval(fmt.Sprintf("document.getElementById('chkCleanEmpty').checked = %s == '1';", val))
 		case "sorter_live_autoplay":
 			w.Eval(fmt.Sprintf("document.getElementById('chkLiveAutoplay').checked = %s == '1';", val))
+		case "lightbox":
+			// 灯箱大图预览总开关。默认开；关掉后双击不再弹出大图。
+			w.Eval(fmt.Sprintf("window.setLightbox && window.setLightbox(%s == '1');", val))
+		case "last_mode":
+			// 上次停在哪个模式就回到哪个模式，省得每次启动都要点一下。
+			if val == "sorter" || val == "compress" {
+				w.Eval(fmt.Sprintf("window.switchMode && window.switchMode(%s);", jsStr(val)))
+			}
 		}
 	}
 	// 两个输出目录分别恢复到各自的输入框；旧键 dst 只用来补空缺，
@@ -624,7 +740,7 @@ func applySettings(w webview.WebView, data string) {
 // “Bad escaped character”，表现为重启/拖入后源路径看着有、实际却是空的。
 func sourcesJS(sources []string) string {
 	pathsJSON, _ := json.Marshal(sources)
-	return fmt.Sprintf("var el=document.getElementById('srcPath'); if(el){ el.value=%s; el.dataset.paths=%s; }",
+	return fmt.Sprintf("var el=document.getElementById('srcPath'); if(el){ el.value=%s; el.dataset.paths=%s; } if(window.onSourcesChanged) window.onSourcesChanged();",
 		jsStr(strings.Join(sources, "\n")), jsStr(string(pathsJSON)))
 }
 
@@ -657,7 +773,7 @@ func pickFilesWebview(w webview.WebView, title string) string {
 func clearSrcWebview(w webview.WebView) {
 	wvState.sources = nil
 	w.Dispatch(func() {
-		w.Eval("document.getElementById('srcPath').value = ''; document.getElementById('srcPath').dataset.paths = '[]';")
+		w.Eval("document.getElementById('srcPath').value = ''; document.getElementById('srcPath').dataset.paths = '[]'; if(window.onSourcesChanged) window.onSourcesChanged();")
 	})
 }
 
@@ -756,12 +872,12 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 	}
 	var wire configWire
 	if err := json.Unmarshal([]byte(cfgJSON), &wire); err != nil {
-		w.Eval(fmt.Sprintf("appendLog('配置解析失败: %s', 'error'); alert('配置解析失败: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
+		w.Eval(fmt.Sprintf("appendLog('配置解析失败: %s', 'error'); uiError('配置解析失败: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
 	}
 	cfg := wire.Config
 	if err := cfg.validate(); err != nil {
-		w.Eval(fmt.Sprintf("appendLog('参数错误: %s', 'error'); alert('参数错误: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
+		w.Eval(fmt.Sprintf("appendLog('参数错误: %s', 'error'); uiError('参数错误: %s');", jsEscape(err.Error()), jsEscape(err.Error())))
 		return
 	}
 
@@ -792,6 +908,15 @@ func startWithConfigWebview(w webview.WebView, cfgJSON string) {
 			errMsg = err.Error()
 		}
 		w.Eval(fmt.Sprintf("window.onCompressDone && window.onCompressDone(%s)", jsStr(errMsg)))
+		// 窗口可能缩在任务栏或托盘里：跑完了要主动提醒，否则用户会一直等。
+		title, body := "压缩完成", rep.summaryText()
+		if err != nil {
+			title, body = "压缩已中断", err.Error()
+		}
+		if body == "" {
+			body = "任务已结束，回到界面查看记录"
+		}
+		notifyBackgroundDone(title, body)
 	}()
 }
 
@@ -1135,6 +1260,11 @@ func organizePhotosWebview(w webview.WebView, cfgJSON string) {
 			wvState.sortItems = kept
 		}
 		finishOrganizeUI(w, moved, cfg.Copy, stopped)
+		if stopped {
+			notifyBackgroundDone("整理已取消", fmt.Sprintf("已完成 %d 张，其余未处理", len(results)))
+		} else {
+			notifyBackgroundDone("整理完成", fmt.Sprintf("%d 张已归档", len(results)))
+		}
 	}()
 }
 

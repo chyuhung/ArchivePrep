@@ -104,6 +104,14 @@ func extDecodeUnavailable(ext string) error {
 
 // decode 解出首帧。autoOrient 为 true 时按 EXIF/容器方向旋正。
 func (d *stillDecoder) decode(src string, autoOrient bool) (image.Image, error) {
+	return d.decodeSized(src, 0, autoOrient)
+}
+
+// decodeSized 解出首帧，并在外部程序内部就缩到 maxSize 以内（0 = 原尺寸）。
+// 缩略图只要 120px，若让 ImageMagick 吐全分辨率 PNG，等于把一个 1200 万像素的
+// 图编码成 PNG 再在 Go 里解码一遍——每次几百毫秒全花在“传大图”上。
+// 传 -thumbnail 后输出只有几 KB，缩略图从 ~1 秒降到几十毫秒。
+func (d *stillDecoder) decodeSized(src string, maxSize int, autoOrient bool) (image.Image, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), stillDecodeTimeout)
 	defer cancel()
 
@@ -114,6 +122,9 @@ func (d *stillDecoder) decode(src string, autoOrient bool) (image.Image, error) 
 		if autoOrient {
 			args = append(args, "-auto-orient")
 		}
+		if maxSize > 0 {
+			args = append(args, "-thumbnail", fmt.Sprintf("%dx%d", maxSize, maxSize))
+		}
 		args = append(args, "-depth", "8", "png:-")
 		out, err := runCapture(ctx, d.path, "ImageMagick", args)
 		if err != nil {
@@ -122,10 +133,14 @@ func (d *stillDecoder) decode(src string, autoOrient bool) (image.Image, error) 
 		return decodePNGBytes(out)
 
 	case decoderFFmpeg:
-		out, err := runCapture(ctx, d.path, "ffmpeg", []string{
-			"-v", "error", "-i", src, "-frames:v", "1",
-			"-f", "image2pipe", "-vcodec", "png", "-",
-		})
+		args := []string{"-v", "error", "-i", src, "-frames:v", "1"}
+		if maxSize > 0 {
+			// force_original_aspect_ratio=decrease：等比装进 maxSize 的框，只缩不放。
+			args = append(args, "-vf", fmt.Sprintf(
+				"scale=%d:%d:force_original_aspect_ratio=decrease", maxSize, maxSize))
+		}
+		args = append(args, "-f", "image2pipe", "-vcodec", "png", "-")
+		out, err := runCapture(ctx, d.path, "ffmpeg", args)
 		if err != nil {
 			return nil, err
 		}
@@ -187,6 +202,19 @@ func decodePNGBytes(b []byte) (image.Image, error) {
 		return nil, fmt.Errorf("外部解码器输出的图像无法解析: %v", err)
 	}
 	return img, nil
+}
+
+// decodeAnyImageSized 与 decodeAnyImage 相同，但对“外部后端解码”的格式给一个
+// 目标边长提示（0 = 原尺寸）。纯 Go 解码没有降采样入口，仍按原尺寸解。
+func decodeAnyImageSized(path string, maxSize int, autoOrient bool) (image.Image, error) {
+	if !isExtStillPath(path) || maxSize <= 0 {
+		return decodeAnyImage(path, autoOrient)
+	}
+	d := currentStillDecoder()
+	if d == nil {
+		return nil, extDecodeUnavailable(strings.ToLower(filepath.Ext(path)))
+	}
+	return d.decodeSized(path, maxSize, autoOrient)
 }
 
 // decodeAnyImage 是图片解码的统一入口（缩略图、判重、压缩三处共用）：

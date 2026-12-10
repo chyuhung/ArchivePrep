@@ -3,44 +3,84 @@
    整页是一张无圆角、无阴影的表单纸：字段靠细规则线组织，
    日期与计数用等宽数字，照片在暗色灯箱上排成带帧号的印样。
    唯一的红是"盖章"的红，只出现在标记与主操作上。
+
+   设计令牌只有三组：墨色阶（纸/线/字）、灯箱色阶、印章红。
+   纸色保持一点暖调，但去掉了黄绿——泛黄的纸读起来是"旧"，
+   中性偏暖的纸才读得出"档案室"。层级靠明度梯度，不靠更多颜色。
    ============================================================ */
 
 :root {
-  /* 纸与墨 */
-  --board: #dfe3da;        /* 档案盒板纸：窗口底 */
-  --paper: #f5f6ef;        /* 工作纸：整张登记表 */
-  --paper-2: #eceee4;      /* 凹下的格 / 悬停 */
-  --ink: #171b17;          /* 墨：近黑带绿 */
-  --dim: #4e5a51;          /* 次要文字 */
-  --hint: #5e6a62;         /* 提示文字（4.5:1 以上） */
-  --rule: #c6ccc0;         /* 规则线 */
-  --rule-2: #a4aea2;       /* 加重的规则线 */
+  /* 纸与墨：中性偏暖的灰阶，--ink-1 到 --ink-3 保证在纸上 ≥4.5:1 */
+  --paper: #f7f7f4;        /* 工作纸：整张登记表 */
+  --paper-2: #efefeb;      /* 凹下的格 / 悬停 */
+  --paper-3: #e6e6e1;      /* 再凹一层：按下 / 轨道 */
+  --board: #e9e9e4;        /* 档案盒板纸：窗口底（几乎看不到，只在溢出时露出） */
+  --ink: #1b1d1b;          /* 墨：近黑 */
+  --ink-2: #464a46;        /* 次要文字 */
+  --ink-3: #696d68;        /* 提示文字 */
+  --rule: #dcdcd6;         /* 规则线 */
+  --rule-2: #c4c5be;       /* 加重的规则线 */
 
   /* 印章红：全场唯一高饱和色 */
-  --stamp: #a32d1a;
-  --stamp-deep: #8a2413;
-  --stamp-wash: rgba(163, 45, 26, 0.06);
+  --stamp: #a8321c;
+  --stamp-deep: #8b2714;
+  --stamp-wash: rgba(168, 50, 28, 0.07);
+  --stamp-line: rgba(168, 50, 28, 0.34);
 
-  /* 灯箱 */
-  --table: #181c18;
-  --table-2: #21261f;
-  --table-line: #2c322b;
-  --table-ink: #d8ded2;
-  --table-dim: #9ba694;
-  --table-hint: #7d897f;
+  /* 灯箱：中性偏冷的黑，照片在上面不发黄 */
+  --table: #17191b;
+  --table-2: #1f2225;
+  --table-3: #272b2e;
+  --table-line: #2e3236;
+  --table-ink: #e5e8e6;
+  --table-dim: #a4aba7;
+  --table-hint: #7e8681;
 
   /* 状态 */
-  --success: #3c6b4d;
-  --danger: #a32d1a;
+  --success: #2f6b4a;
+  --danger: #a8321c;
   --warning: #8a6420;
-  --text-hint: #5e6a62;    /* Go 侧内联样式引用 */
-  --date-warn: #d98a73;
+  --text-hint: #696d68;    /* Go 侧内联样式引用 */
+  --date-warn: #d9937c;
+
+  /* 字号阶梯：只有五档，界面里不再出现第六个字号。
+     最小 11px——10.5px 在 150% 缩放下已经糊成一团。 */
+  --fs-xs: 11px;           /* 键位、角标、来源标记 */
+  --fs-sm: 12px;           /* 提示、说明、次要标签 */
+  --fs-md: 13px;           /* 正文与控件 */
+  --fs-lg: 14px;           /* 组标题、对话框标题 */
+  --fs-xl: 17px;          /* 空状态标题 */
+
+  --lh-tight: 1.4;
+  --lh-body: 1.55;
+  --lh-loose: 1.7;
+
+  /* 间距：4 的倍数 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* 控件高度：一套三档，不再出现 26/24/18/16 混用 */
+  --h-sm: 24px;
+  --h-md: 28px;
+  --h-lg: 32px;
+
+  /* 浮起：菜单、卡片、提示共用两层阴影（贴边一层 + 远投一层） */
+  --shadow-pop: 0 1px 2px rgba(16, 18, 16, 0.08), 0 10px 28px rgba(16, 18, 16, 0.16);
+  --shadow-card: 0 1px 3px rgba(16, 18, 16, 0.10), 0 24px 60px rgba(16, 18, 16, 0.26);
 
   --font-cn: "DengXian", "等线", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  --font-mono: "Consolas", "Cascadia Mono", "Courier New", monospace;
+  --font-mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
 
-  --gutter: 80px;          /* 登记边：全部字段标签的右对齐列 */
-  --sheet: 1180px;
+  --gutter: 84px;          /* 登记边：全部字段标签的右对齐列 */
+
+  /* 旧名别名：--dim / --hint 在整份样式里被引用了几百次，
+     保留别名就够，不必逐条替换；新写的一律用 --ink-2 / --ink-3。 */
+  --dim: var(--ink-2);
+  --hint: var(--ink-3);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -51,101 +91,398 @@ body {
   background: var(--board);
   color: var(--ink);
   font-family: var(--font-cn);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
   user-select: none;
   -webkit-font-smoothing: antialiased;
 }
-::selection { background: var(--stamp); color: var(--paper); }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+::selection { background: var(--stamp); color: #fff; }
+/* 焦点环：细、贴边、用印章红。原来的 2px 纯黑粗框在极简界面上像第二层边框。 */
+:focus-visible { outline: 1px solid var(--stamp); outline-offset: 2px; }
 .hidden { display: none !important; }
+/* hidden 属性必须压过 .btn / .preview-icon-btn 这些 display:inline-flex 的样式，
+   否则"隐藏"的按钮照样显示（灯箱关掉后「预览」、没有实况时的「实况」都会漏出来）。 */
+[hidden] { display: none !important; }
 
-/* 图标：细描边 */
+/* 图标：细描边。全套只有两个尺寸——界面里一律 14px，
+   只有缩略图角上那枚勾选标记是 10px；不再出现 16/13/12/9 各写各的情况。 */
 .icon {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
   flex-shrink: 0;
-  width: 16px; height: 16px;
+  width: 14px; height: 14px;
 }
-.icon-solid { fill: currentColor; stroke: none; }
 
 input, select, textarea { font-family: inherit; color: inherit; }
 
-/* ===== 装裱：一张纸 ===== */
+/* ===== 装裱：一张纸，铺满整个窗口 ===== */
+/* 不再限宽居中：窗口最大化/全屏时，两侧露出板纸色的空带会让人以为界面没铺满。
+   登记边（--gutter）负责组织字段，纸张本身跟窗口一样宽。 */
 #app { height: 100vh; display: flex; }
 .sheet {
   flex: 1;
-  max-width: var(--sheet);
-  margin: 0 auto;
+  width: 100%;
   height: 100vh;
   display: flex;
   flex-direction: column;
   background: var(--paper);
-  border-left: 1px solid var(--rule-2);
-  border-right: 1px solid var(--rule-2);
   min-width: 0;
 }
 
-/* ===== 报头 ===== */
-.masthead {
+/* ===== 顶栏 ===== 左侧是应用标识 + 菜单，右侧是模式分段控件。
+   模式切换原来长得像两个标签页（右对齐、左侧竖线），混在菜单栏里既不像菜单
+   也不像切换器——现在做成一段被框住的控件：一眼看得出"二选一"，且和菜单栏
+   不是同一类东西。 */
+.menubar {
   flex-shrink: 0;
   height: 38px;
   display: flex;
   align-items: stretch;
-  padding-left: 16px;
+  padding: 0 12px 0 14px;
   border-bottom: 1px solid var(--rule-2);
-}
-.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.brand-mark {
-  width: 14px; height: 14px;
-  border: 1px solid var(--ink);
+  background: var(--paper);
   position: relative;
-  flex-shrink: 0;
+  z-index: 40;
 }
-.brand-mark::after {
-  content: "";
-  position: absolute; left: 1px; top: 1px;
-  width: 5px; height: 5px;
-  background: var(--stamp);
-}
-.brand-name {
-  font-size: 15px;
-  font-weight: 300;
-  letter-spacing: 0.005em;
-  line-height: 1;
-}
-.brand-sub {
-  font-size: 11px;
-  color: var(--hint);
-  padding-left: 10px;
-  border-left: 1px solid var(--rule);
-  line-height: 1.2;
+/* 应用标识：让界面有个名字。删掉报头之后整页没有任何地方写着这是哪个程序。 */
+.app-mark {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding-right: 14px; margin-right: 4px;
+  border-right: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: var(--fs-md); font-weight: 600; letter-spacing: 0.02em;
   white-space: nowrap;
 }
+.app-mark .icon { width: 16px; height: 16px; color: var(--stamp); }
 
-.mode-tabs { margin-left: auto; display: flex; align-items: stretch; }
+.menu-btn {
+  position: relative;
+  padding: 0 11px;
+  background: none; border: none;
+  color: var(--ink-2);
+  font-family: inherit; font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: color 0.1s, background 0.1s;
+}
+.menu-btn:hover, .menu-btn.open { color: var(--ink); background: var(--paper-2); }
+.menu-btn.open::after {
+  content: "";
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: 2px; background: var(--stamp);
+}
+/* 键盘走到菜单栏时用内侧细线，不用系统那圈粗黑框 */
+.menu-btn:focus { outline: none; }
+.menu-btn:focus-visible {
+  outline: 1px solid var(--stamp);
+  outline-offset: -3px;
+}
+
+/* 模式分段控件：外框一条线，选中段抬高成纸色并压一条墨线 */
+.mode-switch {
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  height: var(--h-md);
+  border: 1px solid var(--rule-2);
+  background: var(--paper-2);
+}
 .mode-btn {
   position: relative;
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 0 16px;
+  padding: 0 14px;
   background: none; border: none;
-  border-left: 1px solid var(--rule);
-  color: var(--dim);
-  font-family: inherit; font-size: 12px;
+  color: var(--ink-2);
+  font-family: inherit; font-size: var(--fs-sm);
   cursor: pointer;
   transition: color 0.12s, background 0.12s;
 }
-.mode-btn .icon { width: 14px; height: 14px; }
-.mode-btn:hover { color: var(--ink); background: var(--paper-2); }
-.mode-btn.active { color: var(--ink); font-weight: 600; }
+.mode-btn + .mode-btn { border-left: 1px solid var(--rule-2); }
+.mode-btn:hover { color: var(--ink); }
+.mode-btn.active {
+  color: var(--ink); font-weight: 600;
+  background: var(--paper);
+  box-shadow: 0 1px 0 rgba(16, 18, 16, 0.06);
+}
 .mode-btn.active .icon { color: var(--stamp); }
 .mode-btn.active::after {
   content: "";
   position: absolute; left: 0; right: 0; bottom: -1px;
   height: 2px; background: var(--ink);
+}
+.mode-btn:focus-visible { outline-offset: -3px; }
+
+/* 下拉：一张浮起的纸片，不用圆角，和整页的登记纸一致 */
+.menu-pop {
+  position: fixed;
+  z-index: 60;
+  min-width: 224px;
+  padding: 5px 0;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  box-shadow: var(--shadow-pop);
+}
+.menu-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  padding: 6px 14px;
+  background: none; border: none;
+  font-family: inherit; font-size: var(--fs-sm);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover:not(:disabled) { background: var(--paper-2); }
+/* 菜单项靠背景高亮表示焦点，避免键盘导航时出现一圈粗黑描边 */
+.menu-item:focus-visible { outline: none; background: var(--paper-2); }
+.menu-item:disabled { color: var(--ink-3); opacity: 0.5; cursor: default; }
+.menu-item .menu-text { flex: 1; }
+/* 勾选位：无论这一项是否可勾，都留出同宽的空位，菜单文字才不会参差 */
+.menu-item .menu-check {
+  flex: 0 0 12px;
+  width: 12px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--stamp);
+  text-align: center;
+}
+.menu-item .menu-kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+.menu-sep { height: 1px; margin: 5px 10px; background: var(--rule); }
+
+/* ===== 设置：一张单页卡片 =====
+   四类入口直接排在菜单栏上（常规 / 外部程序 / 存储 / 关于），
+   卡片里只放这一类的内容，标题就是这一类本身——不再有「设置」这一层容器。 */
+.settings-overlay {
+  position: fixed; inset: 0;
+  z-index: 90;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(18, 20, 18, 0.46);
+}
+/* 卡片自带左导航：换一类不必回到菜单栏——菜单栏被这层遮罩盖住，
+   原来那句「换一类就到菜单栏上点另一项」实际上点不到，点上去只会关掉设置。 */
+.settings-card {
+  position: relative;
+  width: 760px; max-width: calc(100vw - 48px);
+  height: 520px; max-height: calc(100vh - 96px);
+  display: flex; flex-direction: row;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  box-shadow: var(--shadow-card);
+}
+.settings-nav {
+  flex: 0 0 168px;
+  display: flex; flex-direction: column;
+  padding: 14px 0;
+  border-right: 1px solid var(--rule);
+  background: var(--paper-2);
+}
+.settings-nav-title {
+  padding: 0 18px 10px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+}
+.settings-nav-btn {
+  position: relative;
+  display: flex; align-items: center;
+  width: 100%;
+  padding: 8px 18px;
+  background: none; border: none;
+  font-family: inherit; font-size: var(--fs-md);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.settings-nav-btn:hover { color: var(--ink); background: rgba(27, 29, 27, 0.04); }
+.settings-nav-btn.active {
+  color: var(--ink); font-weight: 600;
+  background: var(--paper);
+}
+.settings-nav-btn.active::before {
+  content: "";
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: 2px; background: var(--stamp);
+}
+.settings-nav-btn:focus-visible { outline-offset: -3px; }
+.settings-main {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+}
+.settings-head {
+  flex-shrink: 0;
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 16px 48px 11px 24px;   /* 右侧让开关闭按钮 */
+  border-bottom: 1px solid var(--rule);
+}
+.settings-title {
+  font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0.02em;
+}
+.settings-hint {
+  font-size: var(--fs-xs); color: var(--ink-3);
+}
+.settings-body {
+  flex: 1; min-width: 0; min-height: 0;
+  padding: 18px 24px 24px;
+  overflow-y: auto;
+}
+.settings-pane { display: none; }
+.settings-pane.active { display: block; }
+.settings-pane .group-title { margin-top: 20px; }
+.settings-pane .group-title:first-child { margin-top: 0; }
+.settings-field { padding: 2px 0 10px 14px; }
+.settings-field .inline-hint { margin: 4px 0 0; }
+/* 说明文字后面紧跟下一个勾选：留一点间距，别让两条读成一条 */
+.settings-field .inline-hint + .checkbox { margin-top: 7px; }
+.storage-line {
+  display: flex; align-items: baseline; gap: 14px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--rule);
+  font-size: var(--fs-sm);
+}
+.storage-label { flex: 0 0 42px; color: var(--ink-3); }
+.storage-val {
+  flex: 1; min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  word-break: break-all;
+  user-select: text;
+}
+.settings-close {
+  position: absolute; right: 8px; top: 8px;
+  width: var(--h-md); height: var(--h-md);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.settings-close:hover { background: var(--paper-2); color: var(--ink); }
+/* 快捷键清单：左列键位、右列说明，等宽字体只用在键位上 */
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: 138px 1fr;
+  gap: 4px 14px;
+  padding: 4px 0 0 14px;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+.shortcut-grid .kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* ===== 二次确认框 =====
+   与设置同一套纸墨；正文允许选中（预检单里的路径要能复制）。 */
+.modal-overlay {
+  position: fixed; inset: 0;
+  z-index: 120;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(18, 20, 18, 0.46);
+}
+.modal-card {
+  width: 560px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  display: flex; flex-direction: column;
+  padding: 18px 24px 14px;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  box-shadow: var(--shadow-card);
+}
+.modal-title {
+  flex-shrink: 0;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 0 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  color: var(--dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+/* 预检单这类“数量 + 路径”的正文：等宽字，列才对得齐 */
+.modal-body.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+.modal-actions {
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+/* 确认按钮沿用印章红；选择器带上 .btn 才压得过前面那条 .btn 的透明底 */
+.btn.modal-ok {
+  height: var(--h-md);
+  padding: 0 18px;
+  background: var(--stamp);
+  border-color: var(--stamp-deep);
+  color: #fdfcfa;
+}
+.btn.modal-ok:hover { background: var(--stamp-deep); border-color: var(--stamp-deep); }
+/* 默认按钮会被自动聚焦：焦点环画成内侧一条细线，别让它看起来像第二层边框 */
+.btn.modal-ok:focus-visible {
+  outline: 1px solid rgba(253, 252, 250, 0.6);
+  outline-offset: -3px;
+}
+
+/* ===== 提示条（toast）=====
+   运行记录默认折叠，而扫描完成、删除失败、撤销结果这些"必须被看见"的事
+   以前只写进折叠面板，等于没有反馈。重要结果在这里浮出来，4 秒后自己走。 */
+.toasts {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 16px;
+  z-index: 80;
+  display: flex; flex-direction: column; align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: flex-start; gap: 10px;
+  max-width: 420px;
+  padding: 9px 14px;
+  /* 纸色底而不是墨色底：提示条会浮在深色灯箱上方，墨底在灯箱上几乎读不出来。 */
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule-2);
+  border-left: 2px solid var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  cursor: pointer;
+  animation: toast-in 0.18s ease-out;
+}
+.toast.success { border-left-color: var(--success); }
+.toast.warn { border-left-color: var(--warning); }
+.toast.error { border-left-color: var(--stamp); color: var(--stamp-deep); }
+.toast.leaving { opacity: 0; transform: translateY(4px); transition: opacity 0.18s, transform 0.18s; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ===== 内容 ===== */
@@ -189,23 +526,20 @@ input, select, textarea { font-family: inherit; color: inherit; }
 }
 .source-panel::before { bottom: 9px; }
 .src-grid { display: flex; flex-direction: column; gap: 2px; }
-/* 两种模式各有自己的源与输出：整理模式下压缩登记条整块收起，不占位、不灰显。 */
-#app[data-mode="sorter"] #compressPanel { display: none; }
+/* 两种模式各有自己的源、输出与参数区：不属于当前模式的一律整块收起，
+   不占位、不灰显——灰显的控件看着像能用，点了没反应更糟。 */
+#app[data-mode="sorter"] .only-compress,
+#app[data-mode="compress"] .only-sorter { display: none !important; }
 .panel-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.panel-row.only-compress { transition: opacity 0.15s; }
-/* 非压缩模式：压缩源与压缩专用选项置灰，并且真正 disabled（不可聚焦、不可点击） */
-#app[data-mode="sorter"] .only-compress { opacity: 0.42; }
-#app[data-mode="sorter"] .only-compress input,
-#app[data-mode="sorter"] .only-compress button { cursor: not-allowed; }
 
 .field-label {
   width: var(--gutter);
   flex-shrink: 0;
   text-align: right;
   padding-right: 12px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--dim);
-  line-height: 26px;
+  line-height: var(--h-md);
   cursor: default;
 }
 .path-row { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
@@ -217,14 +551,14 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .date-input,
 .fmt-input,
 .combo {
-  height: 26px;
+  height: var(--h-md);
   padding: 0 2px;
   border: none;
   border-bottom: 1px solid var(--rule-2);
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   outline: none;
   transition: border-color 0.14s, background 0.14s;
   min-width: 0;
@@ -262,20 +596,20 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .num-input::-webkit-inner-spin-button,
 .num-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .date-input::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; }
-.date-input { width: 118px; font-family: var(--font-mono); font-size: 11px; padding-right: 2px; }
+.date-input { width: 118px; font-family: var(--font-mono); font-size: var(--fs-xs); padding-right: 2px; }
 .text-input { flex: 1; }
 
 /* 归档目录模板：填占位符，右边跟一个实时的落盘示例 */
 .fmt-input {
   width: 140px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   letter-spacing: 0;
   cursor: text;
 }
 .fmt-preview {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.01em;
   color: var(--hint);
   white-space: nowrap;
@@ -300,18 +634,18 @@ input, select, textarea { font-family: inherit; color: inherit; }
 /* 说明小字：贴在登记条、参数组、筛选块下方，一句一条 */
 .form-hint {
   margin: 3px 0 0 calc(var(--gutter) + 2px);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   line-height: 1.7;
   color: var(--hint);
   max-width: 100%;
 }
 .inline-hint {
   margin: 4px 0 0;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   line-height: 1.7;
   color: var(--hint);
 }
-.params-grid .inline-hint { margin: -6px 0 10px; }
+.params-scroll .inline-hint { margin: 6px 0 0; }
 .filter-section .inline-hint { margin-top: 6px; }
 /* 输出目录被「输出到源文件夹」接管时的标记 */
 .field-flag {
@@ -341,7 +675,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 /* 自定义方框：勾选即填墨，不用红 */
 .checkbox {
   display: inline-flex; align-items: center; gap: 7px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--dim);
   cursor: pointer;
   padding: 2px 0;
@@ -375,56 +709,96 @@ input, select, textarea { font-family: inherit; color: inherit; }
   transform: rotate(45deg);
 }
 
-/* ===== 按钮：平、方、一条边框 ===== */
+/* ===== 按钮：四级权重，界面里不再出现"所有按钮一个样" =====
+   primary（盖章红，全屏只有一个） > scan（墨框，模式内第一个动作）
+   > 默认（灰框） > quiet（无框，只有悬停才有底） > danger（红字，悬停才变红底）
+   危险动作平时不画红框：一排灰框里唯一那个红框会抢走本该给主动作的注意力。 */
 .btn {
-  height: 26px;
-  padding: 0 10px;
+  height: var(--h-md);
+  padding: 0 12px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   background: transparent;
   border: 1px solid var(--rule-2);
   border-radius: 0;
   color: var(--ink);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 .btn:hover { background: var(--paper-2); border-color: var(--ink); }
-.btn:active { background: var(--rule); }
-.btn .icon { width: 13px; height: 13px; }
-.btn-sm { height: 24px; padding: 0 8px; font-size: 11px; gap: 5px; }
-.btn-sm .icon { width: 12px; height: 12px; }
-.btn-quiet { border-color: transparent; color: var(--dim); }
-.btn-quiet:hover { border-color: var(--rule-2); color: var(--ink); background: transparent; }
+.btn:active { background: var(--paper-3); }
+.btn-sm { height: var(--h-sm); padding: 0 9px; font-size: var(--fs-xs); gap: 5px; }
+/* 只有图标的按钮（清除那一排 ×）：做成正方形，和带字按钮同一排也齐 */
+.btn-icon { width: var(--h-sm); padding: 0; }
+.btn-quiet { border-color: transparent; color: var(--ink-2); }
+.btn-quiet:hover { border-color: transparent; color: var(--ink); background: var(--paper-2); }
 .btn-scan { border-color: var(--ink); font-weight: 600; }
+.btn-scan:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .btn-scan .icon { color: var(--stamp); }
-.btn-danger { color: var(--stamp); border-color: rgba(163, 45, 26, 0.38); }
-.btn-danger:hover { background: var(--stamp); border-color: var(--stamp); color: var(--paper); }
-.btn-secondary { border-color: var(--rule-2); color: var(--dim); }
+.btn-scan:hover .icon { color: #f0b6a6; }
+/* 危险：平时只是一枚红字，悬停才盖章——"删除重复项"不该在闲置时一直亮着 */
+.btn-danger { color: var(--stamp); border-color: transparent; }
+.btn-danger:hover { background: var(--stamp-wash); border-color: var(--stamp-line); color: var(--stamp-deep); }
+.btn-danger.btn-solid { border-color: var(--stamp-line); }
+.btn-danger.btn-solid:hover { background: var(--stamp); border-color: var(--stamp); color: #fff; }
+.btn-secondary { border-color: var(--rule-2); color: var(--ink-2); }
 .btn-secondary:hover { color: var(--ink); }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn:disabled:hover { background: transparent; border-color: var(--rule-2); color: var(--ink-2); }
+.btn-scan:disabled:hover { background: transparent; border-color: var(--ink); color: var(--ink); }
+.btn-danger:disabled:hover { background: transparent; border-color: transparent; color: var(--stamp); }
 
 /* 主操作：一枚盖章 */
 .btn-primary {
-  height: 32px;
-  padding: 0 24px;
+  height: var(--h-lg);
+  padding: 0 26px;
   background: var(--stamp);
   border: 1px solid var(--stamp-deep);
-  color: #fbf8f2;
-  font-size: 12.5px;
+  color: #fdfcfa;
+  font-size: var(--fs-md);
   font-weight: 500;
   letter-spacing: 0.06em;
-  box-shadow: inset 0 0 0 2px rgba(251, 248, 242, 0.22);
+  box-shadow: inset 0 0 0 2px rgba(253, 252, 250, 0.2);
 }
-.btn-primary .icon { width: 12px; height: 12px; }
 .btn-primary:hover { background: var(--stamp-deep); border-color: var(--stamp-deep); }
 .btn-primary:active { transform: translateY(1px); }
+.btn-primary:disabled:hover { background: var(--stamp); border-color: var(--stamp-deep); color: #fdfcfa; }
+
+/* 按钮上的快捷键提示：只在长驻的按钮上挂一枚，比按钮正文小一档、弱一档。
+   任务进行中按钮变成「取消」，快捷键不再成立，直接藏掉。 */
+.btn-kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--ink-3);
+  padding: 2px 0 2px 7px;
+  margin-left: 1px;
+  border-left: 1px solid var(--rule);
+  opacity: 0.85;
+}
+.btn-primary .btn-kbd {
+  color: rgba(253, 252, 250, 0.7);
+  border-left-color: rgba(253, 252, 250, 0.3);
+}
+.btn[data-running="true"] .btn-kbd { display: none; }
 
 /* ===== 模式区 ===== */
-.mode-section {
+/* ===== 工作台：参数侧栏 + 灯箱 =====
+   压缩模式下左边是参数侧栏，右边是灯箱；整理模式没有侧栏，灯箱独占整幅。
+   灯箱本身是两种模式共用的同一个模块：同一套网格、翻页与大图查看。 */
+.workbench {
   flex: 1;
   min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+.lightbox {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -432,6 +806,51 @@ input, select, textarea { font-family: inherit; color: inherit; }
      这一层会在 padding box 处把左右各 16px 剪掉（最左列勾选标记就是这样被切的）。
      纵向溢出由灯箱自身的 overflow 与 .content-wrap 兜住。 */
   overflow: visible;
+}
+/* 视图菜单里的「灯箱」开关：收起整块灯箱，参数区占满窗口。 */
+#app[data-lightbox="off"] .lightbox { display: none; }
+
+/* 压缩参数侧栏：固定宽度、独立滚动，底部粘一条「本次」摘要。 */
+.params-panel {
+  flex: 0 0 356px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin-right: 20px;
+  padding-right: 20px;
+  border-right: 1px solid var(--rule);
+  /* 侧栏窄，标签列收一点，把宽度让给滑块。 */
+  --gutter: 72px;
+}
+.params-panel .group-hint { max-width: none; }
+/* 侧栏只有 356px，摘要全文会折成三四行，把参数区挤掉一截。
+   压到两行，多的折起来，悬停看全文（title 在 JS 里写好了）。 */
+.params-panel .tab-summary .sum-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.55;
+}
+.params-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+/* 灯箱收起时参数区占满窗口：分组改成自适应多栏，不让右侧留一大片空白。 */
+#app[data-lightbox="off"] .params-panel {
+  flex: 1;
+  margin-right: 0;
+  padding-right: 0;
+  border-right: none;
+}
+#app[data-lightbox="off"] .params-scroll {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 0 36px;
+  align-items: start;
+  padding-right: 0;
 }
 
 /* ===== 整理：工具条 ===== */
@@ -455,7 +874,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .opt-cluster { display: inline-flex; align-items: center; gap: 16px; }
 /* 目录模板靠右，与前两簇拉开距离，读的时候不会连成一串 */
 .sorter-options .date-fmt-group { margin-left: auto; }
-.combo-label { font-size: 11.5px; color: var(--dim); margin-left: 4px; }
+.combo-label { font-size: var(--fs-sm); color: var(--dim); margin-left: 4px; }
 /* 日期目录三件套（标签 + 输入 + 预览）整体换行，避免窄窗口把标签和输入拆到两行 */
 .date-fmt-group { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
 
@@ -471,6 +890,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
   border-top: 1px solid var(--ink);
   border-bottom: 1px solid var(--ink);
 }
+/* 压缩模式左边是参数侧栏，灯箱只向右侧出血到纸边。 */
+#app[data-mode="compress"] .table-wrap { margin-left: 0; }
+
 .photo-grid {
   flex: 1;
   overflow-y: auto;
@@ -483,28 +905,37 @@ input, select, textarea { font-family: inherit; color: inherit; }
   background: var(--table-line);
 }
 .photo-grid.empty { display: none; }
+/* 空态：居中 + 一枚主操作。
+   原来空态把说明贴在左上角、整块黑板留 60% 空白，看起来像没画完；
+   而且没有任何可点的出路，新用户得自己找到顶上的「浏览」。 */
 .photo-empty {
   flex: 1;
   display: flex; flex-direction: column;
-  align-items: flex-start; justify-content: flex-start;
-  gap: 7px;
-  padding: 26px calc(var(--gutter) + 16px);
+  align-items: center; justify-content: center;
+  gap: 10px;
+  padding: 24px;
   color: var(--table-hint);
+  text-align: center;
   background-image:
-    linear-gradient(to right, rgba(245, 246, 239, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(245, 246, 239, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(229, 232, 230, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(229, 232, 230, 0.04) 1px, transparent 1px);
   background-size: 166px 168px, 166px 168px;
-  background-position: 1px 1px, 1px 1px;
+  background-position: center center, center center;
 }
 .empty-title,
-.empty-hint {
+.empty-hint,
+.empty-actions {
   /* 与灯箱同色的底，把身后的空帧线遮掉：字落在纸面，不落在格线上 */
   background: var(--table);
-  padding: 1px 12px 1px 0;
-  width: fit-content;
+  padding: 2px 12px;
 }
-.empty-title { font-size: 14px; color: var(--table-ink); letter-spacing: 0.04em; }
-.empty-hint { font-size: 11.5px; line-height: 1.95; color: var(--table-hint); max-width: 48ch; }
+.empty-title { font-size: var(--fs-xl); font-weight: 600; color: var(--table-ink); letter-spacing: 0.02em; }
+.empty-hint { font-size: var(--fs-md); line-height: var(--lh-loose); color: var(--table-dim); max-width: 44ch; }
+.empty-actions {
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 8px;
+}
+.empty-sub { font-size: var(--fs-sm); color: var(--table-hint); }
 .table-wrap:has(.photo-grid:not(.empty)) .photo-empty { display: none; }
 
 .photo-cell {
@@ -517,14 +948,38 @@ input, select, textarea { font-family: inherit; color: inherit; }
   transition: border-color 0.12s, background 0.12s;
   min-width: 0;
 }
-.photo-cell:hover { border-color: #4a5248; background: #262c24; }
+.photo-cell:hover { border-color: #454b4f; background: var(--table-3); }
 .photo-cell.selected { background: var(--table-2); }
-.photo-cell.selected:hover { border-color: #5a6456; }
+.photo-cell.selected:hover { border-color: #586063; }
 /* 未勾选 = 不在本批次：影像褪成灰，留下的是记录 */
-.photo-cell .photo-thumb img { opacity: 0.34; }
+.photo-cell .photo-thumb img { opacity: 0.32; }
 .photo-cell:hover .photo-thumb img { opacity: 0.66; }
 .photo-cell.selected .photo-thumb img { opacity: 1; }
-.photo-cell:focus-visible { outline: 2px solid var(--table-ink); outline-offset: -3px; }
+.photo-cell:focus-visible { outline: 1px solid var(--table-ink); outline-offset: -3px; }
+/* 大图关掉后回到网格：把「刚才看的那一张」圈出来，
+   否则翻了几十张回来只看到一片一样的格子，找不到自己在哪。
+   标记落在缩略图区右下角——右上角是「重复」、左下角是「实况」，别互相踩。 */
+.photo-cell.is-current {
+  border-color: var(--stamp);
+  box-shadow: inset 0 0 0 1px var(--stamp);
+}
+.photo-cell.is-current .photo-thumb::after {
+  content: "刚看过";
+  position: absolute; bottom: 5px; right: 5px;
+  background: var(--stamp);
+  color: #fdfcfa;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  padding: 0 5px;
+  line-height: 1.55;
+  border: 1px solid rgba(253, 252, 250, 0.3);
+  pointer-events: none;
+}
+/* 压缩模式没有勾选这回事：清单就是本次会处理的全部，角上不必挂勾。 */
+#app[data-mode="compress"] .photo-check { display: none !important; }
+/* 重列清单时把网格压暗一点：目录扫描要几百毫秒，
+   不给点反馈会以为界面卡住了。 */
+.photo-grid.loading { opacity: 0.45; transition: opacity 0.15s; }
 
 .photo-thumb {
   flex: 1;
@@ -543,7 +998,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .photo-thumb .thumb-ph {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 10px; color: var(--table-hint); letter-spacing: 0.04em;
+  font-size: var(--fs-xs); color: var(--table-hint); letter-spacing: 0.04em;
 }
 
 /* 帧号：印样上的行号，跟日期一起构成每条记录 */
@@ -551,79 +1006,113 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .photo-frame {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 9.5px;
   line-height: 1.4;
-  color: var(--table-dim);
+  color: var(--table-hint);
   letter-spacing: 0.04em;
+}
+/* 文件大小：跟在日期行右侧，整理前最常被问的第二个数字（第一个是日期），以前卡片上根本没有 */
+.photo-size {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--table-hint);
+  font-variant-numeric: tabular-nums;
 }
 
 .photo-check {
   position: absolute; top: 5px; left: 5px;
-  width: 15px; height: 15px;
+  width: 16px; height: 16px;
   display: none;
   align-items: center; justify-content: center;
   background: var(--stamp);
-  border: 1px solid rgba(251, 248, 242, 0.45);
+  border: 1px solid rgba(253, 252, 250, 0.45);
 }
 .photo-cell.selected .photo-check { display: flex; }
-.photo-check .icon { width: 9px; height: 9px; color: #fbf8f2; stroke-width: 3; }
+/* 缩略图角上的勾：尺寸小，线要加粗才不糊 */
+.photo-check .icon { width: 10px; height: 10px; color: #fdfcfa; stroke-width: 2.6; }
 
 .photo-dup-badge {
   position: absolute; top: 5px; right: 5px;
   background: var(--stamp);
-  color: #fbf8f2;
-  font-size: 9.5px;
+  color: #fdfcfa;
+  font-size: var(--fs-xs);
   letter-spacing: 0.06em;
-  padding: 0 4px;
-  line-height: 1.6;
-  border: 1px solid rgba(251, 248, 242, 0.3);
+  padding: 0 5px;
+  line-height: 1.55;
+  border: 1px solid rgba(253, 252, 250, 0.3);
+}
+/* 实况标记：Go 侧早就把 live 字段给了前端，网格却一直没画出来，
+   用户只能靠双击进灯箱才知道哪张是实况照片。 */
+.photo-live-badge {
+  position: absolute; bottom: 5px; left: 5px;
+  padding: 0 5px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  line-height: 1.55;
+  color: var(--table-ink);
+  background: rgba(23, 25, 27, 0.78);
+  border: 1px solid rgba(229, 232, 230, 0.28);
+}
+
+/* RAW 标记：只在压缩清单里出现。压缩模式下勾选角标是隐藏的，左上角正好空着。 */
+.photo-raw-badge {
+  position: absolute; top: 5px; left: 5px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  line-height: 1.55;
+  color: var(--table-ink);
+  background: rgba(23, 25, 27, 0.78);
+  border: 1px solid rgba(229, 232, 230, 0.28);
 }
 
 .photo-meta {
   flex-shrink: 0;
-  padding: 3px 7px 5px;
+  padding: 4px 8px 6px;
   border-top: 1px solid var(--table-line);
-  display: flex; flex-direction: column; gap: 1px;
+  display: flex; flex-direction: column; gap: 2px;
 }
 .photo-name {
   flex: 1;
   min-width: 0;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--table-dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color 0.14s;
 }
-.photo-cell.selected .photo-name { color: #c8d0c3; }
+.photo-cell.selected .photo-name { color: #cfd5d1; }
 .photo-date {
   display: flex; align-items: baseline; gap: 6px;
+  min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: #8f9a8d;
+  color: #8d9691;
   transition: color 0.14s;
 }
 .photo-cell.selected .photo-date { color: var(--table-ink); }
 .photo-date-val { white-space: nowrap; }
 .photo-date.no-date {
   font-family: var(--font-cn);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--date-warn);
   letter-spacing: 0.02em;
 }
-/* 日期来源：只在不是 EXIF 时出现，标出这个日期是"推定"的 */
-.photo-date-src {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-cn);
-  font-size: 9.5px;
-  letter-spacing: 0.02em;
+/* 日期来源：不是 EXIF 时整行换成警示色 + 虚线下划线。
+   以前这里挂一枚「文件名」文字徽标，148px 的格子里和日期、大小三个数字互相挤，
+   徽标自己被压成「文…」。颜色 + 虚线已经足够说明"这个日期是推定的"，来源写在 tooltip 里。 */
+.photo-date.inferred {
   color: var(--date-warn);
-  border: 1px solid rgba(217, 138, 115, 0.4);
-  padding: 0 3px;
-  line-height: 1.5;
+  text-decoration: underline dotted;
+  text-decoration-color: rgba(217, 147, 124, 0.55);
+  text-underline-offset: 3px;
 }
+.photo-cell.selected .photo-date.inferred { color: #e8a48f; }
 
 .sorter-pager {
   flex-shrink: 0;
@@ -631,22 +1120,22 @@ input, select, textarea { font-family: inherit; color: inherit; }
   padding-top: 2px;
 }
 .page-label {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--dim);
   padding: 0 4px;
 }
 .page-box {
   display: inline-flex; align-items: baseline; gap: 3px;
-  font-size: 11px; color: var(--dim);
+  font-size: var(--fs-xs); color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
 .page-jump {
-  width: 36px; height: 16px;
+  width: 38px; height: 18px;
   border: none; border-bottom: 1px solid var(--rule-2);
   background: transparent; color: var(--ink);
-  font-family: var(--font-mono); font-size: 11px;
-  line-height: 16px;
+  font-family: var(--font-mono); font-size: var(--fs-xs);
+  line-height: 18px;
   text-align: center; padding: 0;
   outline: none;
   -moz-appearance: textfield;
@@ -655,7 +1144,30 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .page-jump::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .page-jump:hover { border-bottom-color: var(--ink); }
 .page-jump:focus { border-bottom: 2px solid var(--stamp); }
-.page-jump:disabled { color: var(--hint); border-bottom-color: var(--rule); }
+.page-jump:disabled { color: var(--ink-3); border-bottom-color: var(--rule); }
+
+/* 批次统计：把「扫了多少 / 选了多少 / 有多少重复 / 多少待修复」写成一行，
+   数字用等宽。删除重复项只作用于勾选项，这行数字就是它的作用范围说明。 */
+.sorter-stats {
+  display: flex; align-items: baseline; gap: 14px;
+  margin-left: 10px;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  /* 窗口窄的时候这行会撞上右边的撤销 / 删除：让它先被裁掉，别把操作按钮顶出窗口。 */
+  min-width: 0;
+  overflow: hidden;
+}
+.sorter-stats b {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.sorter-stats .stat-warn b { color: var(--stamp); }
+.sorter-stats:empty { display: none; }
 
 /* ===== 大图预览：对准灯箱看一张 ===== */
 /* 顶栏、左右翻页、底栏都固定占位：切到竖图也不会把按钮挤到别处。
@@ -680,14 +1192,14 @@ input, select, textarea { font-family: inherit; color: inherit; }
 }
 .preview-name {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--table-ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   min-width: 0;
 }
 .preview-count {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--table-dim);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -695,7 +1207,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 /* 大图要几百毫秒才能重采样完，先给出"载入中"，别让人以为点了没反应 */
 .preview-status {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--table-hint);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -704,10 +1216,10 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .preview-status.idle { display: none; }
 .preview-icon-btn {
   margin-left: auto;
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 9px;
   font-family: var(--font-cn);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--table-ink);
   background: transparent;
   border: 1px solid var(--table-line);
@@ -715,17 +1227,15 @@ input, select, textarea { font-family: inherit; color: inherit; }
 }
 .preview-icon-btn + .preview-icon-btn { margin-left: 0; }
 .preview-icon-btn:hover { background: var(--table-2); border-color: var(--table-dim); }
-.preview-icon-btn .icon { width: 12px; height: 12px; }
 .preview-icon-btn.playing { color: #f3e2b8; border-color: #8a6420; }
 
-/* 翻页钮固定贴在视口两侧，与图片尺寸无关 */
+/* 翻页钮固定贴在视口两侧，与图片尺寸无关。
+   箭头用同一套细线图标（chevron 转 90°），不再用字符 ‹ › 混在图标里。 */
 .preview-arrow {
   position: fixed; top: 50%;
   transform: translateY(-50%);
   width: 42px; height: 92px;
   display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 30px; line-height: 1;
   color: var(--table-ink);
   background: rgba(24, 28, 24, 0.72);
   border: 1px solid var(--table-line);
@@ -733,6 +1243,10 @@ input, select, textarea { font-family: inherit; color: inherit; }
   z-index: 101;
   transition: background 0.12s, border-color 0.12s;
 }
+/* 灯箱是唯一的大号控件，箭头比行内图标放大一档 */
+.preview-arrow .icon { width: 20px; height: 20px; }
+.preview-arrow.prev .icon { transform: rotate(90deg); }
+.preview-arrow.next .icon { transform: rotate(-90deg); }
 .preview-arrow.prev { left: 10px; }
 .preview-arrow.next { right: 10px; }
 .preview-arrow:hover:not(:disabled) { background: var(--table-2); border-color: var(--table-dim); }
@@ -761,6 +1275,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
    这里显式补一条：未播放时视频既不占位也不吃点击。 */
 .preview-stage img[hidden], .preview-stage video[hidden] { display: none; }
 
+/* 大图还没解码完时先铺网格缩略图：轻微模糊比一张放大的马赛克更自然。 */
+.preview-stage img.is-placeholder { filter: blur(3px); }
+
 .preview-foot {
   grid-area: foot;
   display: flex; align-items: center; gap: 16px;
@@ -768,7 +1285,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   background: var(--table);
   border-top: 1px solid var(--table-line);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--table-hint);
   letter-spacing: 0.02em;
   white-space: nowrap; overflow: hidden;
@@ -779,60 +1296,29 @@ input, select, textarea { font-family: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== 压缩：标签栏 ===== */
-.tabs-section {
-  flex: 1;
-  min-height: 0;
-  display: flex; flex-direction: column;
-  overflow: hidden;
-}
-.tab-nav {
-  display: flex; gap: 0;
-  border-bottom: 1px solid var(--rule-2);
-  flex-shrink: 0;
-}
-.tab-btn {
-  position: relative;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 7px 14px 8px;
-  background: none; border: none;
-  color: var(--hint);
-  font-family: inherit; font-size: 11.5px;
-  cursor: pointer;
-  transition: color 0.12s;
-}
-.tab-btn .icon { width: 13px; height: 13px; }
-.tab-btn:hover { color: var(--ink); }
-.tab-btn.active { color: var(--ink); font-weight: 600; }
-.tab-btn.active .icon { color: var(--stamp); }
-.tab-btn.active::after {
-  content: "";
-  position: absolute; left: 12px; right: 12px; bottom: -1px;
-  height: 2px; background: var(--ink);
-}
-.tab-content { flex: 1; overflow-y: auto; padding: 12px 0 8px; display: none; }
-.tab-content.active { display: flex; flex-direction: column; }
-/* 参数网格按内容高度收口，不再拉伸到页底——否则「原始信息」会被推到
-   一大段空白之后，用户要跨过空气才知道还有设置。 */
-.params-grid { flex: none; }
-
-/* 表单底部的一行"本次"：把这次要执行的参数写成一句话。
-   margin-top:auto 让它落在纸张下沿，短参数页不会在上半截收尾、下半截全空。 */
+/* ===== 「本次」摘要：粘在参数侧栏底沿 =====
+   原来靠 margin-top:auto 推到页底，参数区下面会空出一大段空气，
+   摘要和它描述的控件隔了半屏；改成侧栏的固定底栏后它始终贴着参数区。 */
 .tab-summary {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--rule);
-  font-size: 11px;
-  color: var(--dim);
+  flex-shrink: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0 8px;
+  background: var(--paper);
+  border-top: 1px solid var(--rule-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
 }
-.tab-summary::before {
-  content: "本次";
-  color: var(--hint);
-  margin-right: 10px;
-  letter-spacing: 0.1em;
+.tab-summary .sum-label {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.14em;
 }
+.tab-summary .sum-text { min-width: 0; }
 
 /* ===== 参数组：小标题 + 一道延伸的线 ===== */
 .param-group,
@@ -845,7 +1331,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
    次要分组用 .minor 降级，避免所有标题看起来一样重。 */
 .group-title {
   display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 600;
+  font-size: var(--fs-lg); font-weight: 600;
   color: var(--ink);
   margin-bottom: 6px;
   letter-spacing: 0.02em;
@@ -855,7 +1341,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   width: 3px; height: 12px; background: var(--ink);
 }
 .group-title::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
-.group-title.minor { font-size: 12px; font-weight: 500; color: var(--dim); }
+.group-title.minor { font-size: var(--fs-sm); font-weight: 500; color: var(--dim); }
 .group-title.minor::before { background: var(--rule-2); height: 10px; }
 /* 依赖小标：贴在组标题后面，替代"本组需要 ffmpeg"这类重复说明 */
 .tag-tool {
@@ -868,7 +1354,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   text-transform: lowercase;
 }
 .group-hint {
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--hint);
   line-height: 1.6;
   margin-bottom: 10px;
@@ -878,10 +1364,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .checkbox.disabled { opacity: 0.4; cursor: not-allowed; }
 .checkbox.disabled input { cursor: not-allowed; }
 
-.params-grid { display: grid; grid-template-columns: 1.12fr 1fr; align-items: stretch; }
-.params-col { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-.params-col:first-child { padding-right: 24px; }
-.params-col:last-child { padding-left: 24px; border-left: 1px solid var(--rule); }
+/* 侧栏是单栏：分组之间靠一条规则线分隔，不再分左右两栏。 */
+.params-scroll .param-group,
+.params-scroll .filter-section { margin-bottom: 14px; padding-bottom: 13px; }
 
 /* 原始信息：对所有媒体类型生效，横跨两栏放在参数区下方 */
 .meta-group {
@@ -899,7 +1384,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   width: var(--gutter);
   flex-shrink: 0;
   text-align: right;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--dim);
 }
 .slider {
@@ -939,7 +1424,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   width: 52px;
   flex-shrink: 0;
   text-align: right;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   padding-bottom: 1px;
@@ -953,7 +1438,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   margin-bottom: 9px;
 }
 .combo-row:last-child { margin-bottom: 0; }
-.combo-row label { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+.combo-row label { font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; }
 /* 无损格式（flac/wav）不吃码率：整行变淡并禁用，别让人以为填了会生效 */
 .combo-row.disabled { opacity: 0.45; }
 .combo-row.disabled select { pointer-events: none; }
@@ -966,11 +1451,11 @@ input, select, textarea { font-family: inherit; color: inherit; }
   gap: 4px;
   margin: 0 0 9px calc(var(--gutter) + 2px);
 }
-.preset-label { font-size: 10.5px; color: var(--hint); letter-spacing: 0.04em; margin-right: 3px; }
+.preset-label { font-size: var(--fs-xs); color: var(--hint); letter-spacing: 0.04em; margin-right: 3px; }
 .preset-chip {
   font: inherit;
-  font-size: 10.5px;
-  line-height: 18px;
+  font-size: var(--fs-xs);
+  line-height: 20px;
   padding: 0 7px;
   color: var(--dim);
   background: transparent;
@@ -981,11 +1466,11 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .preset-chip:hover { color: var(--ink); border-color: var(--ink); }
 .preset-chip.active { color: var(--paper); background: var(--ink); border-color: var(--ink); }
 .preset-chip:focus-visible { outline: 2px solid var(--stamp); outline-offset: 1px; }
-.hint { font-size: 11px; color: var(--hint); }
+.hint { font-size: var(--fs-xs); color: var(--hint); }
 
 .unit-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.unit { font-family: var(--font-mono); font-size: 10.5px; color: var(--hint); }
-.unit-sep { font-size: 11px; color: var(--hint); padding: 0 2px; }
+.unit { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--hint); }
+.unit-sep { font-size: var(--fs-xs); color: var(--hint); padding: 0 2px; }
 
 /* ===== 文件筛选 ===== */
 .filter-toolbar {
@@ -995,25 +1480,11 @@ input, select, textarea { font-family: inherit; color: inherit; }
   border-bottom: 1px solid var(--rule);
 }
 .filter-toolbar .hint { margin-left: 8px; }
-.filter-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
-.filter-grid .filter-section:nth-child(odd) { padding-right: 24px; border-right: 1px solid var(--rule); }
-.filter-grid .filter-section:nth-child(even) { padding-left: 24px; }
-.filter-grid .filter-section:nth-last-child(-n+2) { border-bottom: none; }
-/* 三项时最后一项（排除规则）横跨两列，避免右下角空一格 */
-.filter-grid .filter-section:last-child {
-  grid-column: 1 / -1;
-  border-right: none;
-  border-bottom: none;
-  padding-left: 0;
-  padding-right: 0;
-}
-
 /* 文件大小：四类各一行，未勾选的类型整行置灰 */
 .size-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px 24px;
-  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
   margin-bottom: 6px;
 }
 .size-row { display: flex; align-items: center; gap: 6px; }
@@ -1025,7 +1496,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   width: 66px;
   flex-shrink: 0;
   text-align: right;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--dim);
   white-space: nowrap;
 }
@@ -1038,7 +1509,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 /* 扩展名子组是"次标题"：比章节标题小一号，但必须重于下面的扩展名条目 */
 .ext-group-title {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 12px; font-weight: 600;
+  font-size: var(--fs-sm); font-weight: 600;
   color: var(--ink);
   cursor: pointer;
   padding: 2px 0;
@@ -1058,10 +1529,10 @@ input, select, textarea { font-family: inherit; color: inherit; }
   padding-left: 15px;
 }
 /* 扩展名条目比子组标题低一档：11.5px + 次要色 */
-.ext-box { font-size: 11.5px; color: var(--dim); }
+.ext-box { font-size: var(--fs-sm); color: var(--dim); }
 .ext-box {
   display: inline-flex; align-items: center; gap: 5px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--hint);
   cursor: pointer;
   padding: 1px 0;
@@ -1077,11 +1548,11 @@ input, select, textarea { font-family: inherit; color: inherit; }
   width: var(--gutter); flex-shrink: 0;
   text-align: right;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--dim);
   letter-spacing: -0.01em;
 }
-.tool-row .path-input { flex: 1; min-width: 0; height: 24px; }
+.tool-row .path-input { flex: 1; min-width: 0; height: var(--h-sm); }
 .tool-status {
   flex-shrink: 0;
   min-width: 50px;
@@ -1099,7 +1570,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .tool-redetect { margin-top: 12px; }
 
 /* 下载链接是"顺带"的出口，不该用印章红抢主操作的注意力 */
-.link-row { display: flex; gap: 18px; margin-top: 12px; font-size: 11px; flex-wrap: wrap; }
+.link-row { display: flex; gap: 18px; margin-top: 12px; font-size: var(--fs-xs); flex-wrap: wrap; }
 .link-row a {
   color: var(--dim);
   text-decoration: underline;
@@ -1113,22 +1584,21 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .bottom-section {
   flex-shrink: 0;
   border-top: 1px solid var(--rule-2);
-  padding-top: 8px;
-  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 10px;
+  display: flex; flex-direction: column; gap: 8px;
 }
-.progress-row { display: flex; align-items: center; gap: 10px; }
+.progress-row { display: flex; align-items: center; gap: 12px; }
 .progress-text {
   flex-shrink: 0;
-  min-width: 76px;
-  font-size: 11px;
+  min-width: 84px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
-  color: var(--dim);
+  color: var(--ink-2);
 }
 .progress-bar {
   flex: 1;
-  height: 3px;
-  background: var(--paper-2);
-  box-shadow: inset 0 0 0 1px rgba(23, 27, 23, 0.06);
+  height: 2px;
+  background: var(--paper-3);
   overflow: hidden;
 }
 .progress-fill {
@@ -1144,40 +1614,54 @@ input, select, textarea { font-family: inherit; color: inherit; }
   gap: 10px;
 }
 .log-title {
-  font-size: 10.5px;
-  color: var(--dim);
-  letter-spacing: 0.1em;
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  letter-spacing: 0.14em;
 }
+/* 未读计数：记录默认折叠，但折叠不该等于"没发生"。
+   展开过一次就清零。 */
+.log-badge {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: 0;
+  line-height: 1.5;
+  padding: 0 5px;
+  color: var(--paper);
+  background: var(--ink);
+}
+.log-badge:empty, .log-badge[data-count="0"] { display: none; }
+.log-badge.has-error { background: var(--stamp); }
 .log-actions { display: flex; gap: 2px; }
 .log-section:not(.collapsed) #btnToggleLog .icon { transform: rotate(180deg); }
 .log-view {
-  margin-top: 4px;
-  max-height: 118px;
+  margin-top: 6px;
+  max-height: 132px;
   overflow-y: auto;
   border-top: 1px solid var(--rule);
-  padding: 5px 0 2px;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: var(--dim);
+  padding: 6px 0 2px;
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-all;
 }
 .log-view:empty::before {
   content: "记录会按时间落在这里。";
-  color: var(--hint);
-  font-size: 11px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
 }
 .log-line { padding: 0; }
 .log-time {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--hint);
   margin-right: 8px;
 }
 .log-line.error { color: var(--danger); }
 .log-line.success { color: var(--success); }
 .log-line.warn { color: var(--warning); }
-.log-line.info { color: var(--dim); }
+.log-line.info { color: var(--ink-2); }
 
 .action-row { display: flex; align-items: center; gap: 8px; padding-top: 1px; }
 .spacer { flex: 1; }
@@ -1187,8 +1671,8 @@ input, select, textarea { font-family: inherit; color: inherit; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--rule); border: 3px solid var(--paper); }
 ::-webkit-scrollbar-thumb:hover { background: var(--rule-2); }
-.table-wrap ::-webkit-scrollbar-thumb { background: #394036; border-color: var(--table); }
-.table-wrap ::-webkit-scrollbar-thumb:hover { background: #4a5248; }
+.table-wrap ::-webkit-scrollbar-thumb { background: #35393c; border-color: var(--table); }
+.table-wrap ::-webkit-scrollbar-thumb:hover { background: #484d51; }
 
 /* ===== 拖入：整条登记线变成印章 ===== */
 /* 两种模式各有一条登记区，各自可见时给出高亮。 */
@@ -1201,14 +1685,13 @@ body.drag-over .sorter-toolbar {
 /* ===== 窄窗口 ===== */
 @media (max-width: 860px) {
   :root { --gutter: 64px; }
-  .brand-sub { display: none; }
-  .slider-row label { font-size: 11px; }
-  .params-grid, .filter-grid { grid-template-columns: 1fr; }
+  .slider-row label { font-size: var(--fs-xs); }
+
   .size-grid { grid-template-columns: 1fr; }
-  .params-col:first-child { padding-right: 0; }
-  .params-col:last-child { border-left: none; padding-left: 0; border-top: 1px solid var(--rule); padding-top: 14px; }
-  .filter-grid .filter-section:nth-child(odd) { padding-right: 0; border-right: none; }
-  .filter-grid .filter-section:nth-child(even) { padding-left: 0; }
+
+
+
+
   .sorter-head .field-label { width: 64px; }
 }
 

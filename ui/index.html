@@ -12,8 +12,8 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor" stroke="none"/></symbol>
-  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7.5 5.2v13.6L19.4 12z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -25,23 +25,31 @@
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-3.5-3.5L13 16l-4-4-6 6"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 8h18v12H3z"/><path d="M3 8l2-4h14l2 4"/><path d="M10 13h4"/></symbol>
 </svg>
 
-<div id="app" data-mode="sorter">
+<div id="app" data-mode="sorter" data-lightbox="on">
 <div class="sheet">
 
-  <!-- ===== 报头：书名 + 模式（两种登记） ===== -->
-  <header class="masthead">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-name">ArchivePrep</span>
-      <span class="brand-sub">照片归档 · 批量压缩</span>
+  <!-- ===== 顶栏：只有这一行 =====
+       左边是应用标识 + 菜单，右边是模式分段控件。
+       设置的四类（常规 / 外部程序 / 存储 / 关于）不再平铺在菜单栏上：
+       它们不是菜单，却和菜单长得一样；而且设置卡片一打开，遮罩就盖住了菜单栏，
+       「换一类就到菜单栏上点另一项」根本点不到。现在收进「工具 / 帮助」两个菜单，
+       卡片内部自带左侧导航，两条路都能走。 -->
+  <nav class="menubar" id="menubar" aria-label="主菜单">
+    <span class="app-mark"><svg class="icon"><use href="#i-logo" xlink:href="#i-logo"/></svg>ArchivePrep</span>
+    <button type="button" class="menu-btn" data-menu="file" aria-haspopup="true" aria-expanded="false">文件</button>
+    <button type="button" class="menu-btn" data-menu="edit" aria-haspopup="true" aria-expanded="false">编辑</button>
+    <button type="button" class="menu-btn" data-menu="view" aria-haspopup="true" aria-expanded="false">视图</button>
+    <button type="button" class="menu-btn" data-menu="tools" aria-haspopup="true" aria-expanded="false">工具</button>
+    <button type="button" class="menu-btn" data-menu="help" aria-haspopup="true" aria-expanded="false">帮助</button>
+    <div class="mode-switch" role="group" aria-label="工作模式">
+      <button class="mode-btn active" data-mode="sorter" id="modeBtnSorter" aria-pressed="true"><svg class="icon"><use href="#i-grid" xlink:href="#i-grid"/></svg>整理照片</button>
+      <button class="mode-btn" data-mode="compress" id="modeBtnCompress" aria-pressed="false"><svg class="icon"><use href="#i-image" xlink:href="#i-image"/></svg>压缩图片</button>
     </div>
-    <nav class="mode-tabs" aria-label="工作模式">
-      <button class="mode-btn active" data-mode="sorter" id="modeBtnSorter"><svg class="icon"><use href="#i-grid" xlink:href="#i-grid"/></svg>整理照片</button>
-      <button class="mode-btn" data-mode="compress" id="modeBtnCompress"><svg class="icon"><use href="#i-image" xlink:href="#i-image"/></svg>压缩图片</button>
-    </nav>
-  </header>
+  </nav>
+  <div class="menu-pop hidden" id="menuPop" role="menu"></div>
 
   <main class="content-wrap">
   <div class="content-inner">
@@ -53,16 +61,17 @@
           <label class="field-label" for="srcPath">压缩源</label>
           <div class="path-row">
             <input type="text" id="srcPath" class="path-input" placeholder="选择目录或文件…" readonly>
-            <button class="btn btn-sm" id="btnBrowseSrcDir" title="选择目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>文件夹</button>
-            <button class="btn btn-sm" id="btnBrowseSrcFile" title="选择文件"><svg class="icon"><use href="#i-file" xlink:href="#i-file"/></svg>文件</button>
-            <button class="btn btn-sm btn-danger" id="btnClearSrc" title="清除"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
+            <button class="btn btn-sm" id="btnBrowseSrcDir" title="选择目录（Ctrl+O）"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <button class="btn btn-sm" id="btnBrowseSrcFile" title="选择文件，可多选"><svg class="icon"><use href="#i-file" xlink:href="#i-file"/></svg>选文件</button>
+            <button class="btn btn-sm btn-scan" id="btnScanCompress" title="按当前筛选条件重新列出本次会处理的图片（F5）" disabled><svg class="icon"><use href="#i-scan" xlink:href="#i-scan"/></svg>扫描<span class="btn-kbd">F5</span></button>
+            <button class="btn btn-sm btn-icon btn-danger" id="btnClearSrc" title="清除"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
           </div>
         </div>
         <div class="panel-row">
           <label class="field-label" for="compressDst">压缩输出</label>
           <div class="path-row">
             <input type="text" id="compressDst" class="path-input" placeholder="压缩结果写到这里…" readonly>
-            <button class="btn btn-sm" id="btnBrowseCompressDst" title="选择压缩输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+            <button class="btn btn-sm" id="btnBrowseCompressDst" title="选择压缩输出目录（Ctrl+Shift+O）"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
             <span class="field-flag" id="dstMutedNote" hidden>本次不使用</span>
           </div>
         </div>
@@ -76,161 +85,133 @@
       </div>
     </section>
 
-    <!-- ===== 整理照片 ===== -->
-    <section class="mode-section" id="mode-sorter">
-      <div class="sorter-toolbar">
-        <div class="sorter-head">
-          <label class="field-label" for="sorterSrc">整理源</label>
-          <div class="sorter-src">
-            <input type="text" id="sorterSrc" class="path-input" placeholder="要整理的源文件夹…" readonly>
-            <button class="btn btn-sm" id="btnSorterBrowse"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
-            <button class="btn btn-sm btn-danger" id="btnClearSorterSrc" title="清除整理源与已扫描的照片"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
-          </div>
-          <div class="sorter-actions">
-            <button class="btn btn-sm btn-scan" id="btnScan"><svg class="icon"><use href="#i-scan" xlink:href="#i-scan"/></svg>扫描照片</button>
-            <span class="opt-cluster select-cluster">
-              <button class="btn btn-sm btn-quiet" id="btnSelectAll">全选</button>
-              <button class="btn btn-sm btn-quiet" id="btnSelectNone">全不选</button>
-              <button class="btn btn-sm btn-quiet" id="btnSelectNonDup">仅选非重复</button>
-              <button class="btn btn-sm btn-quiet" id="btnSelectDup">仅选重复</button>
-            </span>
-          </div>
+    <!-- ===== 整理：源 / 输出 / 选项（整理模式专用） =====
+         灯箱已经从模式里抽出来做成共用模块（见下方 .workbench），
+         所以这里只剩登记条：源、输出、选项、目录模板。 -->
+    <section class="sorter-toolbar only-sorter" id="sorterPanel" aria-label="整理源与输出">
+      <div class="sorter-head">
+        <label class="field-label" for="sorterSrc">整理源</label>
+        <div class="sorter-src">
+          <input type="text" id="sorterSrc" class="path-input" placeholder="要整理的源文件夹…" readonly>
+          <button class="btn btn-sm" id="btnSorterBrowse" title="选择目录（Ctrl+O）"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+          <button class="btn btn-sm btn-icon btn-danger" id="btnClearSorterSrc" title="清除整理源与已扫描的照片"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
         </div>
-        <div class="sorter-head sorter-head-dst">
-          <label class="field-label" for="sorterDst">整理输出</label>
-          <div class="sorter-src">
-            <input type="text" id="sorterDst" class="path-input" placeholder="归档结果写到这里…" readonly>
-            <button class="btn btn-sm" id="btnSorterBrowseDst" title="选择整理输出目录"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
-            <button class="btn btn-sm btn-danger" id="btnClearSorterDst" title="清除整理输出目录"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
-          </div>
-        </div>
-        <div class="sorter-options">
-          <span class="opt-cluster">
-            <label class="checkbox"><input type="checkbox" id="sorterRecursive"> 包含子文件夹</label>
-            <label class="checkbox"><input type="checkbox" id="sorterByType"> 按扩展名建子文件夹</label>
-            <label class="checkbox" title="仅移动模式生效：整理后删除源目录中已经空了的子文件夹（源根目录保留）"><input type="checkbox" id="chkCleanEmpty"> 清理源空文件夹</label>
-            <label class="checkbox" title="大图预览遇到 Live Photo（同名 MOV/MP4）时自动播放；关闭则点「实况」按钮才播"><input type="checkbox" id="chkLiveAutoplay" checked> 实况自动播放</label>
+        <div class="sorter-actions">
+          <button class="btn btn-sm btn-scan" id="btnScan" title="扫描照片（F5）"><svg class="icon"><use href="#i-scan" xlink:href="#i-scan"/></svg>扫描照片<span class="btn-kbd">F5</span></button>
+          <span class="opt-cluster select-cluster">
+            <button class="btn btn-sm btn-quiet" id="btnSelectAll">全选</button>
+            <button class="btn btn-sm btn-quiet" id="btnSelectNone">全不选</button>
+            <button class="btn btn-sm btn-quiet" id="btnSelectNonDup">仅选非重复</button>
+            <button class="btn btn-sm btn-quiet" id="btnSelectDup">仅选重复</button>
           </span>
-          <span class="radio-group opt-cluster" role="radiogroup" aria-label="整理方式">
-            <label class="checkbox" title="源文件移到归档目录，源目录里不再保留"><input type="radio" name="sorterMode" id="sorterMove" value="move" checked> 移动</label>
-            <label class="checkbox" title="源文件原地保留，归档目录里放副本"><input type="radio" name="sorterMode" id="sorterCopy" value="copy"> 复制</label>
-          </span>
-          <span class="date-fmt-group">
-            <span class="combo-label">目录模板</span>
-            <input type="text" id="sorterDateFmt" class="fmt-input" value="{yyyy}-{mm}"
-                   list="dateFmtPresets" spellcheck="false" autocomplete="off"
-                   aria-label="归档目录模板"
-                   placeholder="{yyyy}-{mm}"
-                   title="目录名模板：花括号里是占位符，其余文字原样保留，用 / 分隔可建多级目录&#10;{yyyy} 2026 · {yy} 26 · {mm} 12 · {m} 12 · {mon} Dec · {month} December&#10;{dd} 07 · {d} 7 · {q} 4 · {qq} Q4 · {ww} 49 · {w} 49 · {weekday} 周一&#10;{hh} 时 · {nn} 分 · {ss} 秒">
-            <span class="fmt-preview" id="dateFmtPreview">→ 2026-12</span>
-          </span>
-          <datalist id="dateFmtPresets">
-            <option value="{yyyy}-{mm}" label="年-月（默认）"></option>
-            <option value="{yyyy}-{mm}-{dd}" label="年-月-日"></option>
-            <option value="{yyyy}/{mm}" label="年 / 月（两级）"></option>
-            <option value="{yyyy}/{mm}/{dd}" label="年 / 月 / 日（三级）"></option>
-            <option value="{yyyy}年{mm}月" label="2026年12月"></option>
-            <option value="{yyyy}-{qq}" label="年-季度"></option>
-            <option value="{yyyy}-W{ww}" label="年-周"></option>
-            <option value="{yyyy}" label="只按年"></option>
-          </datalist>
         </div>
       </div>
-
-      <!-- 灯箱：接触印样 -->
-      <div class="table-wrap">
-        <div class="photo-grid empty" id="photoGrid"></div>
-        <div class="photo-empty" id="photoEmpty">
-          <p class="empty-title">灯箱是空的</p>
-          <p class="empty-hint">选好「整理源」后点「扫描照片」。<br>每帧下方是归档日期，非 EXIF 来源会单独标记。</p>
+      <div class="sorter-head sorter-head-dst">
+        <label class="field-label" for="sorterDst">整理输出</label>
+        <div class="sorter-src">
+          <input type="text" id="sorterDst" class="path-input" placeholder="归档结果写到这里…" readonly>
+          <button class="btn btn-sm" id="btnSorterBrowseDst" title="选择整理输出目录（Ctrl+Shift+O）"><svg class="icon"><use href="#i-folder" xlink:href="#i-folder"/></svg>浏览</button>
+          <button class="btn btn-sm btn-icon btn-danger" id="btnClearSorterDst" title="清除整理输出目录"><svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg></button>
         </div>
       </div>
-
-      <div class="sorter-pager">
-        <button class="btn btn-sm" id="btnPrevPage">上一页</button>
-        <span class="page-label">
-          第 <input type="number" id="pageJump" class="page-jump" min="1" value="1" aria-label="跳到第几页"> / <span id="pageTotal">1</span> 页
+      <div class="sorter-options">
+        <span class="opt-cluster">
+          <label class="checkbox"><input type="checkbox" id="sorterRecursive"> 包含子文件夹</label>
+          <label class="checkbox"><input type="checkbox" id="sorterByType"> 按扩展名建子文件夹</label>
+          <label class="checkbox" title="仅移动模式生效：整理后删除源目录中已经空了的子文件夹（源根目录保留）"><input type="checkbox" id="chkCleanEmpty"> 清理源空文件夹</label>
         </span>
-        <button class="btn btn-sm" id="btnNextPage">下一页</button>
-        <span class="page-label" id="pageLabel">已选 0 张</span>
-        <div class="spacer"></div>
-        <button class="btn btn-sm btn-quiet" id="btnUndoOrganize" title="把上一次移动到「整理输出」目录的照片搬回原位；只认当前输出目录，源位置已有同名文件时跳过">撤销上次整理</button>
-        <button class="btn btn-sm btn-danger" id="btnDeleteDup" title="只处理已勾选的重复项；移入 Windows 回收站，可还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
+        <span class="radio-group opt-cluster" role="radiogroup" aria-label="整理方式">
+          <label class="checkbox" title="源文件移到归档目录，源目录里不再保留"><input type="radio" name="sorterMode" id="sorterMove" value="move" checked> 移动</label>
+          <label class="checkbox" title="源文件原地保留，归档目录里放副本"><input type="radio" name="sorterMode" id="sorterCopy" value="copy"> 复制</label>
+        </span>
+        <span class="date-fmt-group">
+          <span class="combo-label">目录模板</span>
+          <input type="text" id="sorterDateFmt" class="fmt-input" value="{yyyy}-{mm}"
+                 list="dateFmtPresets" spellcheck="false" autocomplete="off"
+                 aria-label="归档目录模板"
+                 placeholder="{yyyy}-{mm}"
+                 title="目录名模板：花括号里是占位符，其余文字原样保留，用 / 分隔可建多级目录&#10;{yyyy} 2026 · {yy} 26 · {mm} 12 · {m} 12 · {mon} Dec · {month} December&#10;{dd} 07 · {d} 7 · {q} 4 · {qq} Q4 · {ww} 49 · {w} 49 · {weekday} 周一&#10;{hh} 时 · {nn} 分 · {ss} 秒">
+          <span class="fmt-preview" id="dateFmtPreview">→ 2026-12</span>
+        </span>
+        <datalist id="dateFmtPresets">
+          <option value="{yyyy}-{mm}" label="年-月（默认）"></option>
+          <option value="{yyyy}-{mm}-{dd}" label="年-月-日"></option>
+          <option value="{yyyy}/{mm}" label="年 / 月（两级）"></option>
+          <option value="{yyyy}/{mm}/{dd}" label="年 / 月 / 日（三级）"></option>
+          <option value="{yyyy}年{mm}月" label="2026年12月"></option>
+          <option value="{yyyy}-{qq}" label="年-季度"></option>
+          <option value="{yyyy}-W{ww}" label="年-周"></option>
+          <option value="{yyyy}" label="只按年"></option>
+        </datalist>
       </div>
     </section>
 
-    <!-- ===== 压缩图片 ===== -->
-    <section class="mode-section hidden" id="mode-compress">
-      <section class="tabs-section">
-        <nav class="tab-nav" aria-label="压缩设置">
-          <button class="tab-btn active" data-tab="params"><svg class="icon"><use href="#i-sliders" xlink:href="#i-sliders"/></svg>压缩参数</button>
-          <button class="tab-btn" data-tab="filter"><svg class="icon"><use href="#i-filter" xlink:href="#i-filter"/></svg>文件筛选</button>
-          <button class="tab-btn" data-tab="tools"><svg class="icon"><use href="#i-tool" xlink:href="#i-tool"/></svg>依赖工具</button>
-        </nav>
+    <!-- ===== 工作台：左边是压缩参数侧栏，右边是灯箱 =====
+         灯箱两种模式共用同一个模块：同一套网格、同一套翻页、同一个大图查看。
+         压缩模式的参数从「上下两页标签」改成左侧一栏：灯箱常驻之后，
+         参数再占满整屏就没有地方放图了；收进侧栏，参数与结果同屏可见。 -->
+    <div class="workbench">
 
-        <!-- 压缩参数（双栏） -->
-        <div class="tab-content active" id="tab-params">
-          <div class="params-grid">
-            <div class="params-col">
-              <div class="param-group">
-                <h3 class="group-title">图片</h3>
-                <p class="group-hint" title="静态照片：jpg / png / heic / avif。RAW 的输出恒为 jpg，其余参数照常套用。">静态照片与 RAW；RAW 固定输出 jpg</p>
-                <div class="preset-row" role="group" aria-label="压缩预设">
-                  <span class="preset-label">预设</span>
-                  <button type="button" class="preset-chip" data-preset="extreme" title="最长边 1920、质量 72：适合发朋友圈、微信传输">极限</button>
-                  <button type="button" class="preset-chip active" data-preset="standard" title="长宽各 60%、质量 85：体积与观感平衡">标准</button>
-                  <button type="button" class="preset-chip" data-preset="high" title="长宽各 80%、质量 92">高质量</button>
-                  <button type="button" class="preset-chip" data-preset="resize" title="保持原尺寸，只按质量重编码">原尺寸</button>
-                </div>
-                <div class="slider-row">
-                  <label>缩放比例</label>
-                  <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
-                  <span class="slider-val" id="ratioVal">50%</span>
-                </div>
-                <p class="inline-hint" id="ratioHint">长宽各缩 50% → 面积 25%</p>
-                <div class="slider-row">
-                  <label>JPEG 质量</label>
-                  <input type="range" id="qualitySlider" min="1" max="100" value="85" class="slider">
-                  <span class="slider-val" id="qualityVal">85</span>
-                </div>
-                <div class="slider-row">
-                  <label>最长边</label>
-                  <input type="range" id="maxSlider" min="0" max="16384" value="0" step="128" class="slider">
-                  <span class="slider-val" id="maxVal">不限制</span>
-                </div>
-                <div class="combo-row">
-                  <label>输出格式</label>
-                  <select id="imageFormat" class="combo">
-                    <option value="">原格式</option>
-                    <option value="jpg">jpg</option>
-                    <option value="png">png</option>
-                  </select>
-                  <span class="hint">jpg 有损 · png 无损</span>
-                  <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
-                </div>
-              </div>
+      <aside class="params-panel only-compress" id="paramsPanel" aria-label="压缩参数与筛选">
+        <div class="params-scroll" id="paramsScroll">
+
+          <div class="param-group" id="param-group-image">
+            <h3 class="group-title">图片</h3>
+            <p class="group-hint" title="静态照片：jpg / png / heic / avif。RAW 的输出恒为 jpg，其余参数照常套用。">静态照片与 RAW；RAW 固定输出 jpg</p>
+            <div class="preset-row" role="group" aria-label="压缩预设">
+              <span class="preset-label">预设</span>
+              <button type="button" class="preset-chip" data-preset="extreme" title="最长边 1920、质量 72：适合发朋友圈、微信传输">极限</button>
+              <button type="button" class="preset-chip active" data-preset="standard" title="长宽各 60%、质量 85：体积与观感平衡">标准</button>
+              <button type="button" class="preset-chip" data-preset="high" title="长宽各 80%、质量 92">高质量</button>
+              <button type="button" class="preset-chip" data-preset="resize" title="保持原尺寸，只按质量重编码">原尺寸</button>
             </div>
-            <div class="params-col">
-              <div class="param-group" id="param-group-video">
-                <h3 class="group-title">视频<span class="tag-tool">ffmpeg</span></h3>
-                <div class="slider-row">
-                  <label>质量 CRF</label>
-                  <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
-                  <span class="slider-val" id="crfVal">23</span>
-                </div>
-                <div class="slider-row">
-                  <label>最长边</label>
-                  <input type="range" id="videoMaxSlider" min="0" max="4320" value="0" step="120" class="slider">
-                  <span class="slider-val" id="videoMaxVal">不限制</span>
-                </div>
-                <p class="inline-hint">只缩小不放大；1080p 素材填 1080 即可</p>
-                <div class="checkbox-row">
-                  <label class="checkbox"><input type="checkbox" id="chkAudioCopy"> 音频直接复制，不重新编码</label>
-                </div>
-              </div>
+            <div class="slider-row">
+              <label>缩放比例</label>
+              <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
+              <span class="slider-val" id="ratioVal">50%</span>
+            </div>
+            <p class="inline-hint" id="ratioHint">长宽各缩 50% → 面积 25%</p>
+            <div class="slider-row">
+              <label>JPEG 质量</label>
+              <input type="range" id="qualitySlider" min="1" max="100" value="85" class="slider">
+              <span class="slider-val" id="qualityVal">85</span>
+            </div>
+            <div class="slider-row">
+              <label>最长边</label>
+              <input type="range" id="maxSlider" min="0" max="16384" value="0" step="128" class="slider">
+              <span class="slider-val" id="maxVal">不限制</span>
+            </div>
+            <div class="combo-row">
+              <label>输出格式</label>
+              <select id="imageFormat" class="combo">
+                <option value="">原格式</option>
+                <option value="jpg">jpg</option>
+                <option value="png">png</option>
+              </select>
+              <span class="hint">jpg 有损 · png 无损</span>
+              <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
             </div>
           </div>
-          <div class="param-group meta-group" id="param-group-meta">
+
+          <div class="param-group" id="param-group-video">
+            <h3 class="group-title">视频<span class="tag-tool">ffmpeg</span></h3>
+            <div class="slider-row">
+              <label>质量 CRF</label>
+              <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
+              <span class="slider-val" id="crfVal">23</span>
+            </div>
+            <div class="slider-row">
+              <label>最长边</label>
+              <input type="range" id="videoMaxSlider" min="0" max="4320" value="0" step="120" class="slider">
+              <span class="slider-val" id="videoMaxVal">不限制</span>
+            </div>
+            <p class="inline-hint">只缩小不放大；1080p 素材填 1080 即可</p>
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="chkAudioCopy"> 音频直接复制，不重新编码</label>
+            </div>
+          </div>
+
+          <div class="param-group" id="param-group-meta">
             <h3 class="group-title">原始信息</h3>
             <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">图片与视频都生效，默认全保留；仅在需要改写时间时才动</p>
             <div class="checkbox-row meta-checks">
@@ -240,20 +221,16 @@
             </div>
             <p class="inline-hint hint-warn" id="metaNote" hidden>当前输出格式写不了 EXIF：拍摄信息只能留在 jpg 里，本次仅保留文件时间</p>
           </div>
-          <div class="tab-summary" id="paramSummary" aria-live="polite"></div>
-        </div>
-
-        <!-- 文件筛选 -->
-        <div class="tab-content" id="tab-filter">
-          <div class="filter-toolbar">
-            <button class="btn btn-sm" id="btnSelectAllFilter">全选</button>
-            <button class="btn btn-sm" id="btnSelectNoneFilter">全不选</button>
-            <span class="hint">以下条件同时生效，留空不限；点分组标题可折叠</span>
-          </div>
 
           <div class="filter-section">
             <h3 class="group-title">媒体类型</h3>
+            <div class="filter-toolbar">
+              <button class="btn btn-sm" id="btnSelectAllFilter">全选</button>
+              <button class="btn btn-sm" id="btnSelectNoneFilter">全不选</button>
+              <span class="hint">点分组标题可折叠</span>
+            </div>
             <div id="extGroups"></div>
+            <p class="inline-hint">下面这些条件同时生效，留空不限</p>
           </div>
 
           <div class="filter-section filter-size">
@@ -275,84 +252,199 @@
             <p class="group-hint" title="只压值得压的：手机照片多在 3 MB 以上，视频动辄上 GB；缩略图、表情包、实况片段这类几 MB 以下的文件重编码只会更糊。填 0 表示不设门槛。">默认只压大文件；0 = 不限</p>
           </div>
 
-          <div class="filter-grid">
-            <div class="filter-section">
-              <h3 class="group-title minor">文件修改日期</h3>
-              <div class="unit-row">
-                <input type="date" id="dateFrom" class="date-input">
-                <span class="unit-sep">至</span>
-                <input type="date" id="dateTo" class="date-input">
-              </div>
-              <p class="inline-hint" title="从别处拷贝来的照片，修改时间可能是拷贝当天，而不是拍摄当天。">按修改时间，不是拍摄时间</p>
+          <div class="filter-section">
+            <h3 class="group-title minor">文件修改日期</h3>
+            <div class="unit-row">
+              <input type="date" id="dateFrom" class="date-input">
+              <span class="unit-sep">至</span>
+              <input type="date" id="dateTo" class="date-input">
             </div>
+            <p class="inline-hint" title="从别处拷贝来的照片，修改时间可能是拷贝当天，而不是拍摄当天。">按修改时间，不是拍摄时间</p>
+          </div>
 
-            <div class="filter-section">
-              <h3 class="group-title minor">文件名</h3>
-              <div class="unit-row">
-                <input type="text" id="namePattern" class="text-input" placeholder="IMG_*.jpg 或 *川西*，留空不限">
-              </div>
+          <div class="filter-section">
+            <h3 class="group-title minor">文件名</h3>
+            <div class="unit-row">
+              <input type="text" id="namePattern" class="text-input" placeholder="IMG_*.jpg 或 *川西*，留空不限">
             </div>
+          </div>
 
-            <div class="filter-section">
-              <h3 class="group-title minor">排除规则</h3>
-              <div class="checkbox-row">
-                <label class="checkbox"><input type="checkbox" id="chkExcludeArchive" checked> 压缩包</label>
-                <label class="checkbox"><input type="checkbox" id="chkExcludeCache" checked> 缓存与构建目录</label>
-              </div>
-              <div class="unit-row">
-                <input type="text" id="excludeRules" class="text-input" placeholder="*.tmp;/^cache/（/re/ 为正则），留空不限">
-              </div>
+          <div class="filter-section">
+            <h3 class="group-title minor">排除规则</h3>
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="chkExcludeArchive" checked> 压缩包</label>
+              <label class="checkbox"><input type="checkbox" id="chkExcludeCache" checked> 缓存与构建目录</label>
+            </div>
+            <div class="unit-row">
+              <input type="text" id="excludeRules" class="text-input" placeholder="*.tmp;/^cache/（/re/ 为正则），留空不限">
+            </div>
+          </div>
+
+        </div>
+        <div class="tab-summary" id="paramSummary" aria-live="polite"><span class="sum-label">本次</span><span class="sum-text" id="paramSummaryText"></span></div>
+      </aside>
+
+      <!-- ===== 灯箱：两种模式共用（接触印样） ===== -->
+      <section class="lightbox" id="lightbox" aria-label="灯箱">
+        <div class="table-wrap">
+          <div class="photo-grid empty" id="photoGrid"></div>
+          <div class="photo-empty" id="photoEmpty">
+            <p class="empty-title" id="photoEmptyTitle">灯箱是空的</p>
+            <p class="empty-hint" id="photoEmptyHint">选一个装满照片的文件夹，扫描后这里会排成带归档日期的印样。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" id="btnEmptyPick">选择文件夹…</button>
+              <span class="empty-sub" id="photoEmptySub">或把文件夹直接拖进窗口</span>
             </div>
           </div>
         </div>
 
-        <!-- 依赖工具 -->
-        <div class="tab-content" id="tab-tools">
-          <h3 class="group-title">外部程序</h3>
-          <p class="group-hint">留空自动检测；视频需 ffmpeg，RAW 需 dcraw 或 ImageMagick</p>
-          <div id="toolRows"></div>
-          <div class="unit-row tool-redetect">
-            <button class="btn btn-sm" id="btnReDetect"><svg class="icon"><use href="#i-tool" xlink:href="#i-tool"/></svg>重新检测</button>
-          </div>
-          <div class="link-row">
-            <a href="#" id="linkFfmpeg">下载 ffmpeg</a>
-            <a href="#" id="linkMagick">下载 ImageMagick</a>
-            <a href="#" id="linkDcraw">下载 dcraw</a>
-          </div>
+        <div class="sorter-pager" id="pager">
+          <button class="btn btn-sm" id="btnPrevPage">上一页</button>
+          <span class="page-label">
+            第 <input type="number" id="pageJump" class="page-jump" min="1" value="1" aria-label="跳到第几页"> / <span id="pageTotal">1</span> 页
+          </span>
+          <button class="btn btn-sm" id="btnNextPage">下一页</button>
+          <span class="sorter-stats" id="sorterStats"></span>
+          <div class="spacer"></div>
+          <button class="btn btn-sm btn-quiet only-sorter" id="btnUndoOrganize" title="把上一次移动到「整理输出」目录的照片搬回原位；只认当前输出目录，源位置已有同名文件时跳过">撤销上次整理</button>
+          <button class="btn btn-sm btn-danger only-sorter" id="btnDeleteDup" title="只处理已勾选的重复项；移入 Windows 回收站，可还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
         </div>
       </section>
-    </section>
 
-    <!-- ===== 进度、记录、操作 ===== -->
+    </div>
+
+    <!-- ===== 进度、操作、记录 =====
+         操作按钮在记录之上：先给“现在能做什么”，再给“刚才发生了什么”。
+         记录贴底、默认折叠，需要时再展开（Ctrl+L / 视图菜单）。 -->
     <section class="bottom-section">
       <div class="progress-row">
         <span class="progress-text" id="progressText">就绪</span>
         <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
       </div>
+      <div class="action-row">
+        <button class="btn btn-secondary" id="btnOpenOut" title="打开输出目录（Ctrl+E）"><svg class="icon"><use href="#i-external" xlink:href="#i-external"/></svg>打开输出目录<span class="btn-kbd">Ctrl+E</span></button>
+        <div class="spacer"></div>
+        <button class="btn btn-secondary hidden" id="btnQueue" title="把当前参数加进队列，等当前任务结束后依次执行">
+          <svg class="icon"><use href="#i-copy" xlink:href="#i-copy"/></svg><span id="btnQueueText">加入队列</span>
+        </button>
+        <button class="btn btn-primary" id="btnOrganize" title="开始整理（Ctrl+Enter）"><svg class="icon"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnOrganizeText">开始整理</span><span class="btn-kbd">Ctrl+↵</span></button>
+        <button class="btn btn-primary hidden" id="btnStart" title="开始压缩（Ctrl+Enter）"><svg class="icon"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnStartText">开始压缩</span><span class="btn-kbd">Ctrl+↵</span></button>
+      </div>
       <div class="log-section collapsed">
         <div class="log-header">
-          <span class="log-title">运行记录</span>
+          <span class="log-title">运行记录<span class="log-badge" id="logBadge" data-count="0"></span></span>
           <div class="log-actions">
-            <button class="btn btn-sm btn-quiet" id="btnToggleLog"><svg class="icon"><use href="#i-chevron" xlink:href="#i-chevron"/></svg><span id="logToggleText">展开</span></button>
+            <button class="btn btn-sm btn-quiet" id="btnToggleLog" title="展开或收起（Ctrl+L）"><svg class="icon"><use href="#i-chevron" xlink:href="#i-chevron"/></svg><span id="logToggleText">展开</span></button>
             <button class="btn btn-sm btn-quiet" id="btnCopyLog" title="复制记录"><svg class="icon"><use href="#i-copy" xlink:href="#i-copy"/></svg>复制</button>
             <button class="btn btn-sm btn-quiet" id="btnClearLog" title="清空记录"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>清空</button>
           </div>
         </div>
         <div class="log-view" id="logView"></div>
       </div>
-      <div class="action-row">
-        <button class="btn btn-secondary" id="btnOpenOut"><svg class="icon"><use href="#i-external" xlink:href="#i-external"/></svg>打开输出目录</button>
-        <div class="spacer"></div>
-        <button class="btn btn-secondary hidden" id="btnQueue" title="把当前参数加进队列，等当前任务结束后依次执行">
-          <svg class="icon"><use href="#i-copy" xlink:href="#i-copy"/></svg><span id="btnQueueText">加入队列</span>
-        </button>
-        <button class="btn btn-primary" id="btnOrganize"><svg class="icon icon-solid"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnOrganizeText">开始整理</span></button>
-        <button class="btn btn-primary hidden" id="btnStart"><svg class="icon icon-solid"><use href="#i-play" xlink:href="#i-play"/></svg><span id="btnStartText">开始压缩</span></button>
-      </div>
     </section>
 
   </div>
   </main>
+</div>
+
+<!-- ===== 设置：一张带左导航的卡片 =====
+     入口在菜单栏的「工具 / 帮助」里；卡片自己带分类导航，
+     换一类不必关掉卡片再回菜单栏（菜单栏此时被遮罩盖着）。 -->
+<div class="settings-overlay hidden" id="settingsOverlay">
+  <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <nav class="settings-nav" aria-label="设置分类">
+      <div class="settings-nav-title">设置</div>
+      <button type="button" class="settings-nav-btn active" data-pane="general">常规</button>
+      <button type="button" class="settings-nav-btn" data-pane="tools">外部程序</button>
+      <button type="button" class="settings-nav-btn" data-pane="storage">存储</button>
+      <button type="button" class="settings-nav-btn" data-pane="about">关于</button>
+    </nav>
+    <div class="settings-main">
+      <header class="settings-head">
+        <h2 class="settings-title" id="settingsTitle">常规</h2>
+      </header>
+      <section class="settings-body">
+
+      <div class="settings-pane active" data-pane="general">
+        <h3 class="group-title">窗口</h3>
+        <p class="group-hint">压缩或整理进行中，点 × 只收起窗口，任务继续跑完</p>
+        <div class="settings-field">
+          <label class="checkbox" title="不勾选：任务在跑时点 × 只最小化到任务栏，任务跑完后再点 × 才真正退出。勾选后：点 × 一律缩到右下角托盘，退出走托盘图标的右键菜单。">
+            <input type="checkbox" id="chkCloseToTray"> 点关闭时收到系统托盘
+          </label>
+        </div>
+        <h3 class="group-title">预览</h3>
+        <div class="settings-field">
+          <label class="checkbox" title="关掉后整个灯箱（缩略图网格）不再显示，参数区占满窗口；大图查看仍然可以用 Ctrl+P 打开">
+            <input type="checkbox" id="chkLightbox" checked> 显示灯箱（缩略图网格）
+          </label>
+          <p class="inline-hint">灯箱在整理与压缩两种模式下都常驻，是同一套网格与同一套大图查看；关掉只是收起这块区域</p>
+          <label class="checkbox" title="大图预览遇到 Live Photo（同名 MOV/MP4）时自动播放；关闭则点「实况」按钮才播放">
+            <input type="checkbox" id="chkLiveAutoplay" checked> 实况照片自动播放
+          </label>
+          <p class="inline-hint">关闭后，大图预览里点「实况」按钮才开始播放</p>
+        </div>
+      </div>
+
+      <div class="settings-pane" data-pane="tools">
+        <p class="group-hint">留空自动检测；视频需 ffmpeg，RAW 需 dcraw 或 ImageMagick</p>
+        <div id="toolRows"></div>
+        <div class="unit-row tool-redetect">
+          <button class="btn btn-sm" id="btnReDetect"><svg class="icon"><use href="#i-tool" xlink:href="#i-tool"/></svg>重新检测</button>
+        </div>
+        <div class="link-row">
+          <a href="#" id="linkFfmpeg">下载 ffmpeg</a>
+          <a href="#" id="linkMagick">下载 ImageMagick</a>
+          <a href="#" id="linkDcraw">下载 dcraw</a>
+        </div>
+      </div>
+
+      <div class="settings-pane" data-pane="storage">
+        <h3 class="group-title">缩略图缓存</h3>
+        <p class="group-hint">网格与灯箱解码后的图存在这里；清空只会让下次打开变慢，不影响任何原始文件</p>
+        <div class="settings-field">
+          <div class="storage-line"><span class="storage-label">目录</span><span class="storage-val" id="cachePath">—</span></div>
+          <div class="storage-line"><span class="storage-label">设置</span><span class="storage-val" id="settingsPath">—</span></div>
+          <div class="storage-line"><span class="storage-label">占用</span><span class="storage-val" id="cacheSize">—</span></div>
+        </div>
+        <div class="unit-row">
+          <button class="btn btn-sm" id="btnCleanCache">清空缓存</button>
+          <button class="btn btn-sm" id="btnOpenDataDir">打开数据目录</button>
+        </div>
+      </div>
+
+      <div class="settings-pane" data-pane="about">
+        <h3 class="group-title">ArchivePrep</h3>
+        <p class="group-hint">照片归档 · 批量压缩</p>
+        <div class="settings-field">
+          <div class="storage-line"><span class="storage-label">版本</span><span class="storage-val" id="aboutVersion">—</span></div>
+          <div class="storage-line"><span class="storage-label">构建</span><span class="storage-val" id="aboutBuild">—</span></div>
+        </div>
+        <p class="inline-hint">图片解码：Go 原生 / 外部后端 · 视频：ffmpeg · RAW：dcraw / ImageMagick</p>
+
+        <h3 class="group-title">快捷键</h3>
+        <div class="shortcut-grid">
+          <span class="kbd">Ctrl+O</span><span>选择当前模式的源</span>
+          <span class="kbd">Ctrl+Shift+O</span><span>选择当前模式的输出</span>
+          <span class="kbd">Ctrl+Enter</span><span>按当前模式开始</span>
+          <span class="kbd">Ctrl+P</span><span>灯箱预览</span>
+          <span class="kbd">Ctrl+E</span><span>打开输出目录</span>
+          <span class="kbd">Ctrl+L</span><span>展开或收起运行记录</span>
+          <span class="kbd">Ctrl+1 / Ctrl+2</span><span>整理照片 / 压缩图片</span>
+          <span class="kbd">Ctrl+A</span><span>全选照片或筛选</span>
+          <span class="kbd">F5</span><span>重新扫描</span>
+          <span class="kbd">Ctrl+,</span><span>打开「常规」设置</span>
+          <span class="kbd">PageUp / PageDown</span><span>网格翻页（大图里翻照片）</span>
+          <span class="kbd">← / → / 空格</span><span>灯箱翻页</span>
+          <span class="kbd">Esc</span><span>关闭灯箱或设置卡片</span>
+        </div>
+      </div>
+    </section>
+    </div>
+    <button type="button" class="settings-close" id="btnSettingsClose" title="关闭（Esc）">
+      <svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg>
+    </button>
+  </div>
 </div>
 
 <!-- 大图预览：一张对着灯箱看的印样。
@@ -369,8 +461,12 @@
       <svg class="icon"><use href="#i-x" xlink:href="#i-x"/></svg>关闭
     </button>
   </div>
-  <button class="preview-arrow prev" id="btnPreviewPrev" title="上一张（← / ↑）">‹</button>
-  <button class="preview-arrow next" id="btnPreviewNext" title="下一张（→ / ↓ / 空格）">›</button>
+  <button class="preview-arrow prev" id="btnPreviewPrev" title="上一张（← / ↑）">
+    <svg class="icon"><use href="#i-chevron" xlink:href="#i-chevron"/></svg>
+  </button>
+  <button class="preview-arrow next" id="btnPreviewNext" title="下一张（→ / ↓ / 空格）">
+    <svg class="icon"><use href="#i-chevron" xlink:href="#i-chevron"/></svg>
+  </button>
   <div class="preview-stage" id="previewStage">
     <img id="previewImg" alt="">
     <video id="previewVideo" playsinline controls hidden></video>
@@ -380,6 +476,24 @@
     <span class="preview-zoom" id="previewZoom">100%</span>
   </div>
 </div>
+
+<!-- ===== 确认框：全程序唯一的二次确认 =====
+     不用浏览器原生 confirm/alert：那套是 WebView 自己的灰框，
+     与登记册的纸墨完全不搭，还会在任务栏堆出额外的模态窗口。
+     一张纸、一条标题、一段正文、右下两枚按钮，与设置页同一套语言。 -->
+<div class="modal-overlay hidden" id="dialogOverlay">
+  <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="dialogTitle" aria-describedby="dialogBody">
+    <h2 class="modal-title" id="dialogTitle">确认</h2>
+    <div class="modal-body" id="dialogBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="dialogCancel">取消</button>
+      <button type="button" class="btn btn-sm modal-ok" id="dialogOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 提示条：运行记录默认折叠，但扫描完成、删除失败、撤销结果这些必须被看见 -->
+<div class="toasts" id="toasts" aria-live="polite"></div>
 </div>
 <script src="app.js"></script>
 </body>

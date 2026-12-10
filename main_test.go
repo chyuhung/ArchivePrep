@@ -823,7 +823,14 @@ func TestSourcesJSParsesBack(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("脚本里找不到 dataset.paths: %s", js)
 	}
-	lit := strings.TrimSuffix(js[i+len(marker):], "; }")
+	rest := js[i+len(marker):]
+	// 取到本语句结束（"; }"）为止：脚本后面还跟着 onSourcesChanged 回调，
+	// 不能把整段尾巴都当成字面量。
+	end := strings.Index(rest, "; }")
+	if end < 0 {
+		t.Fatalf("脚本里找不到语句结尾: %s", js)
+	}
+	lit := rest[:end]
 	// jsStr 产出的是 JSON 字符串字面量，与 Go 的双引号字面量语义一致。
 	decoded, err := strconv.Unquote(lit)
 	if err != nil {

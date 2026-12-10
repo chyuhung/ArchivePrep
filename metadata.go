@@ -434,6 +434,11 @@ func fileOrientation(path string) int {
 	if err != nil {
 		return 1
 	}
+	return orientationFromHead(head)
+}
+
+// orientationFromHead 与 fileOrientation 相同，但吃已经读好的文件头。
+func orientationFromHead(head []byte) int {
 	if len(head) >= 2 && head[0] == 0xFF && head[1] == 0xD8 {
 		// APP1 段结构：FF E1 len(2) + "Exif\0\0"(6) + TIFF
 		if seg := jpegExifSegment(head); len(seg) > 10 {
