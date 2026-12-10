@@ -42,6 +42,9 @@
     <button type="button" class="menu-btn" data-menu="file" aria-haspopup="true" aria-expanded="false">文件</button>
     <button type="button" class="menu-btn" data-menu="edit" aria-haspopup="true" aria-expanded="false">编辑</button>
     <button type="button" class="menu-btn" data-menu="view" aria-haspopup="true" aria-expanded="false">视图</button>
+    <!-- 压缩参数的全部入口都收在这一个菜单里（仅压缩模式显示）：
+         预设可以直接切，筛选与画质各组点进去展开成浮层。参数不再占灯箱的地方。 -->
+    <button type="button" class="menu-btn only-compress" data-menu="params" aria-haspopup="true" aria-expanded="false">压缩参数</button>
     <button type="button" class="menu-btn" data-menu="tools" aria-haspopup="true" aria-expanded="false">工具</button>
     <button type="button" class="menu-btn" data-menu="help" aria-haspopup="true" aria-expanded="false">帮助</button>
     <div class="mode-switch" role="group" aria-label="工作模式">
@@ -50,6 +53,156 @@
     </div>
   </nav>
   <div class="menu-pop hidden" id="menuPop" role="menu"></div>
+
+<!-- ===== 压缩参数浮层：菜单栏「压缩参数」展开的纸片 =====
+     参数不再常驻在灯箱左侧，灯箱恢复整幅。这里点哪一组就展开哪一组，
+     改筛选时清单会跟着重列（防抖 450ms）——所以不遮罩：右边灯箱就是结果本身。 -->
+<div class="params-pop hidden" id="paramsPop" role="dialog" aria-label="压缩参数">
+  <div class="params-scroll" id="paramsScroll">
+
+    <section class="param-group pgroup" data-pgroup="image">
+      <button type="button" class="group-title pgroup-head" aria-expanded="false">图片</button>
+      <div class="pgroup-body">
+        <p class="group-hint" title="静态照片：jpg / png / heic / avif。RAW 的输出恒为 jpg，其余参数照常套用。">静态照片与 RAW；RAW 固定输出 jpg</p>
+        <div class="preset-row" role="group" aria-label="压缩预设">
+          <span class="preset-label">预设</span>
+          <button type="button" class="preset-chip" data-preset="extreme" title="最长边 1920、质量 72：适合发朋友圈、微信传输">极限</button>
+          <button type="button" class="preset-chip active" data-preset="standard" title="长宽各 60%、质量 85：体积与观感平衡">标准</button>
+          <button type="button" class="preset-chip" data-preset="high" title="长宽各 80%、质量 92">高质量</button>
+          <button type="button" class="preset-chip" data-preset="resize" title="保持原尺寸，只按质量重编码">原尺寸</button>
+        </div>
+        <div class="slider-row">
+          <label>缩放比例</label>
+          <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
+          <span class="slider-val" id="ratioVal">50%</span>
+        </div>
+        <p class="inline-hint" id="ratioHint">长宽各缩 50% → 面积 25%</p>
+        <div class="slider-row">
+          <label>JPEG 质量</label>
+          <input type="range" id="qualitySlider" min="1" max="100" value="85" class="slider">
+          <span class="slider-val" id="qualityVal">85</span>
+        </div>
+        <div class="slider-row">
+          <label>最长边</label>
+          <input type="range" id="maxSlider" min="0" max="16384" value="0" step="128" class="slider">
+          <span class="slider-val" id="maxVal">不限制</span>
+        </div>
+        <div class="combo-row">
+          <label>输出格式</label>
+          <select id="imageFormat" class="combo">
+            <option value="">原格式</option>
+            <option value="jpg">jpg</option>
+            <option value="png">png</option>
+          </select>
+          <span class="hint">jpg 有损 · png 无损</span>
+          <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="param-group pgroup" data-pgroup="video" id="param-group-video">
+      <button type="button" class="group-title pgroup-head" aria-expanded="false">视频<span class="tag-tool">ffmpeg</span></button>
+      <div class="pgroup-body">
+        <div class="slider-row">
+          <label>质量 CRF</label>
+          <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
+          <span class="slider-val" id="crfVal">23</span>
+        </div>
+        <div class="slider-row">
+          <label>最长边</label>
+          <input type="range" id="videoMaxSlider" min="0" max="4320" value="0" step="120" class="slider">
+          <span class="slider-val" id="videoMaxVal">不限制</span>
+        </div>
+        <p class="inline-hint">只缩小不放大；1080p 素材填 1080 即可</p>
+        <div class="checkbox-row">
+          <label class="checkbox"><input type="checkbox" id="chkAudioCopy"> 音频直接复制，不重新编码</label>
+        </div>
+      </div>
+    </section>
+
+    <section class="param-group pgroup" data-pgroup="meta">
+      <button type="button" class="group-title pgroup-head" aria-expanded="false">原始信息</button>
+      <div class="pgroup-body">
+        <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">图片与视频都生效，默认全保留；仅在需要改写时间时才动</p>
+        <div class="checkbox-row meta-checks">
+          <label class="checkbox"><input type="checkbox" id="chkKeepShootInfo" checked> 保留拍摄信息（拍摄时间 / 相机 / GPS）</label>
+          <label class="checkbox"><input type="checkbox" id="chkKeepFileTimes" checked> 保留文件创建与修改时间</label>
+          <label class="checkbox"><input type="checkbox" id="chkShootTimeFix" checked> 用拍摄时间校准文件时间</label>
+        </div>
+        <p class="inline-hint hint-warn" id="metaNote" hidden>当前输出格式写不了 EXIF：拍摄信息只能留在 jpg 里，本次仅保留文件时间</p>
+      </div>
+    </section>
+
+    <section class="filter-section pgroup" data-pgroup="media">
+      <button type="button" class="group-title pgroup-head" aria-expanded="false">媒体类型</button>
+      <div class="pgroup-body">
+        <div class="filter-toolbar">
+          <button class="btn btn-sm" id="btnSelectAllFilter">全选</button>
+          <button class="btn btn-sm" id="btnSelectNoneFilter">全不选</button>
+          <span class="hint">点分组标题可折叠</span>
+        </div>
+        <div id="extGroups"></div>
+        <p class="inline-hint">下面这些条件同时生效，留空不限</p>
+      </div>
+    </section>
+
+    <section class="filter-section filter-size pgroup" data-pgroup="size">
+      <button type="button" class="group-title pgroup-head" aria-expanded="false">体积门槛</button>
+      <div class="pgroup-body">
+        <div class="size-grid">
+          <div class="size-row" data-kind="image">
+            <span class="size-kind">图片 / RAW</span>
+            <span class="unit">小于</span>
+            <input type="number" id="imgMinSize" class="num-input" value="3" min="0" step="0.5" aria-label="图片小于多少 MB 时跳过">
+            <span class="unit">MB 跳过</span>
+          </div>
+          <div class="size-row" data-kind="video">
+            <span class="size-kind">视频</span>
+            <span class="unit">小于</span>
+            <input type="number" id="vidMinSize" class="num-input" value="100" min="0" step="10" aria-label="视频小于多少 MB 时跳过">
+            <span class="unit">MB 跳过</span>
+          </div>
+        </div>
+        <p class="group-hint" title="只压值得压的：手机照片多在 3 MB 以上，视频动辄上 GB；缩略图、表情包、实况片段这类几 MB 以下的文件重编码只会更糊。填 0 表示不设门槛。">默认只压大文件；0 = 不限</p>
+      </div>
+    </section>
+
+    <section class="filter-section pgroup" data-pgroup="date">
+      <button type="button" class="group-title minor pgroup-head" aria-expanded="false">文件修改日期</button>
+      <div class="pgroup-body">
+        <div class="unit-row">
+          <input type="date" id="dateFrom" class="date-input">
+          <span class="unit-sep">至</span>
+          <input type="date" id="dateTo" class="date-input">
+        </div>
+        <p class="inline-hint" title="从别处拷贝来的照片，修改时间可能是拷贝当天，而不是拍摄当天。">按修改时间，不是拍摄时间</p>
+      </div>
+    </section>
+
+    <section class="filter-section pgroup" data-pgroup="name">
+      <button type="button" class="group-title minor pgroup-head" aria-expanded="false">文件名</button>
+      <div class="pgroup-body">
+        <div class="unit-row">
+          <input type="text" id="namePattern" class="text-input" placeholder="IMG_*.jpg 或 *川西*，留空不限">
+        </div>
+      </div>
+    </section>
+
+    <section class="filter-section pgroup" data-pgroup="exclude">
+      <button type="button" class="group-title minor pgroup-head" aria-expanded="false">排除规则</button>
+      <div class="pgroup-body">
+        <div class="checkbox-row">
+          <label class="checkbox"><input type="checkbox" id="chkExcludeArchive" checked> 压缩包</label>
+          <label class="checkbox"><input type="checkbox" id="chkExcludeCache" checked> 缓存与构建目录</label>
+        </div>
+        <div class="unit-row">
+          <input type="text" id="excludeRules" class="text-input" placeholder="*.tmp;/^cache/（/re/ 为正则），留空不限">
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
 
   <main class="content-wrap">
   <div class="content-inner">
@@ -81,6 +234,13 @@
           <label class="checkbox"><input type="checkbox" id="chkRecursive" checked> 递归子目录</label>
           <label class="checkbox" title="不勾选时，输出目录里已存在的同名文件会被跳过，不改名、不覆盖"><input type="checkbox" id="chkOverwrite"> 覆盖已存在文件</label>
           <label class="checkbox" title="开始前先统计将处理的数量、体积与磁盘余量，确认后再跑"><input type="checkbox" id="chkPreflight" checked> 开始前预检</label>
+        </div>
+        <!-- 「本次」摘要常驻在登记条里：压缩参数收进菜单之后，参数本身不再常驻，
+             但"这次到底会按什么规则跑"必须一眼看得见。点它或右侧按钮都展开参数浮层。 -->
+        <div class="params-bar">
+          <span class="sum-label">本次</span>
+          <button type="button" class="sum-text" id="paramSummary" aria-live="polite" title=""></button>
+          <button type="button" class="btn btn-sm" id="btnOpenParams" title="调整压缩参数与筛选条件（菜单栏「压缩参数」）"><svg class="icon"><use href="#i-sliders" xlink:href="#i-sliders"/></svg>调整参数…</button>
         </div>
       </div>
     </section>
@@ -146,143 +306,11 @@
       </div>
     </section>
 
-    <!-- ===== 工作台：左边是压缩参数侧栏，右边是灯箱 =====
-         灯箱两种模式共用同一个模块：同一套网格、同一套翻页、同一个大图查看。
-         压缩模式的参数从「上下两页标签」改成左侧一栏：灯箱常驻之后，
-         参数再占满整屏就没有地方放图了；收进侧栏，参数与结果同屏可见。 -->
+    <!-- ===== 工作台：灯箱独占整幅 =====
+         压缩参数以前是左边一整栏，灯箱被挤成半幅，看图很不痛快。
+         现在参数收进菜单栏的「压缩参数」二级菜单，展开成浮层叠在灯箱上方；
+         灯箱本身在两种模式下完全一致。 -->
     <div class="workbench">
-
-      <aside class="params-panel only-compress" id="paramsPanel" aria-label="压缩参数与筛选">
-        <div class="params-scroll" id="paramsScroll">
-
-          <div class="param-group" id="param-group-image">
-            <h3 class="group-title">图片</h3>
-            <p class="group-hint" title="静态照片：jpg / png / heic / avif。RAW 的输出恒为 jpg，其余参数照常套用。">静态照片与 RAW；RAW 固定输出 jpg</p>
-            <div class="preset-row" role="group" aria-label="压缩预设">
-              <span class="preset-label">预设</span>
-              <button type="button" class="preset-chip" data-preset="extreme" title="最长边 1920、质量 72：适合发朋友圈、微信传输">极限</button>
-              <button type="button" class="preset-chip active" data-preset="standard" title="长宽各 60%、质量 85：体积与观感平衡">标准</button>
-              <button type="button" class="preset-chip" data-preset="high" title="长宽各 80%、质量 92">高质量</button>
-              <button type="button" class="preset-chip" data-preset="resize" title="保持原尺寸，只按质量重编码">原尺寸</button>
-            </div>
-            <div class="slider-row">
-              <label>缩放比例</label>
-              <input type="range" id="ratioSlider" min="5" max="100" value="50" class="slider">
-              <span class="slider-val" id="ratioVal">50%</span>
-            </div>
-            <p class="inline-hint" id="ratioHint">长宽各缩 50% → 面积 25%</p>
-            <div class="slider-row">
-              <label>JPEG 质量</label>
-              <input type="range" id="qualitySlider" min="1" max="100" value="85" class="slider">
-              <span class="slider-val" id="qualityVal">85</span>
-            </div>
-            <div class="slider-row">
-              <label>最长边</label>
-              <input type="range" id="maxSlider" min="0" max="16384" value="0" step="128" class="slider">
-              <span class="slider-val" id="maxVal">不限制</span>
-            </div>
-            <div class="combo-row">
-              <label>输出格式</label>
-              <select id="imageFormat" class="combo">
-                <option value="">原格式</option>
-                <option value="jpg">jpg</option>
-                <option value="png">png</option>
-              </select>
-              <span class="hint">jpg 有损 · png 无损</span>
-              <span class="hint hint-warn" id="rawFmtNote" hidden>RAW 仍输出 jpg</span>
-            </div>
-          </div>
-
-          <div class="param-group" id="param-group-video">
-            <h3 class="group-title">视频<span class="tag-tool">ffmpeg</span></h3>
-            <div class="slider-row">
-              <label>质量 CRF</label>
-              <input type="range" id="crfSlider" min="1" max="51" value="23" class="slider">
-              <span class="slider-val" id="crfVal">23</span>
-            </div>
-            <div class="slider-row">
-              <label>最长边</label>
-              <input type="range" id="videoMaxSlider" min="0" max="4320" value="0" step="120" class="slider">
-              <span class="slider-val" id="videoMaxVal">不限制</span>
-            </div>
-            <p class="inline-hint">只缩小不放大；1080p 素材填 1080 即可</p>
-            <div class="checkbox-row">
-              <label class="checkbox"><input type="checkbox" id="chkAudioCopy"> 音频直接复制，不重新编码</label>
-            </div>
-          </div>
-
-          <div class="param-group" id="param-group-meta">
-            <h3 class="group-title">原始信息</h3>
-            <p class="group-hint" title="拍摄时间取 EXIF 的 DateTimeOriginal，缺失时回落到文件时间；文件时间比拍摄时间晚 24 小时以上才判定为「拷贝时间」，按拍摄时间校正，直出照片不受影响。">图片与视频都生效，默认全保留；仅在需要改写时间时才动</p>
-            <div class="checkbox-row meta-checks">
-              <label class="checkbox"><input type="checkbox" id="chkKeepShootInfo" checked> 保留拍摄信息（拍摄时间 / 相机 / GPS）</label>
-              <label class="checkbox"><input type="checkbox" id="chkKeepFileTimes" checked> 保留文件创建与修改时间</label>
-              <label class="checkbox"><input type="checkbox" id="chkShootTimeFix" checked> 用拍摄时间校准文件时间</label>
-            </div>
-            <p class="inline-hint hint-warn" id="metaNote" hidden>当前输出格式写不了 EXIF：拍摄信息只能留在 jpg 里，本次仅保留文件时间</p>
-          </div>
-
-          <div class="filter-section">
-            <h3 class="group-title">媒体类型</h3>
-            <div class="filter-toolbar">
-              <button class="btn btn-sm" id="btnSelectAllFilter">全选</button>
-              <button class="btn btn-sm" id="btnSelectNoneFilter">全不选</button>
-              <span class="hint">点分组标题可折叠</span>
-            </div>
-            <div id="extGroups"></div>
-            <p class="inline-hint">下面这些条件同时生效，留空不限</p>
-          </div>
-
-          <div class="filter-section filter-size">
-            <h3 class="group-title">体积门槛</h3>
-            <div class="size-grid">
-              <div class="size-row" data-kind="image">
-                <span class="size-kind">图片 / RAW</span>
-                <span class="unit">小于</span>
-                <input type="number" id="imgMinSize" class="num-input" value="3" min="0" step="0.5" aria-label="图片小于多少 MB 时跳过">
-                <span class="unit">MB 跳过</span>
-              </div>
-              <div class="size-row" data-kind="video">
-                <span class="size-kind">视频</span>
-                <span class="unit">小于</span>
-                <input type="number" id="vidMinSize" class="num-input" value="100" min="0" step="10" aria-label="视频小于多少 MB 时跳过">
-                <span class="unit">MB 跳过</span>
-              </div>
-            </div>
-            <p class="group-hint" title="只压值得压的：手机照片多在 3 MB 以上，视频动辄上 GB；缩略图、表情包、实况片段这类几 MB 以下的文件重编码只会更糊。填 0 表示不设门槛。">默认只压大文件；0 = 不限</p>
-          </div>
-
-          <div class="filter-section">
-            <h3 class="group-title minor">文件修改日期</h3>
-            <div class="unit-row">
-              <input type="date" id="dateFrom" class="date-input">
-              <span class="unit-sep">至</span>
-              <input type="date" id="dateTo" class="date-input">
-            </div>
-            <p class="inline-hint" title="从别处拷贝来的照片，修改时间可能是拷贝当天，而不是拍摄当天。">按修改时间，不是拍摄时间</p>
-          </div>
-
-          <div class="filter-section">
-            <h3 class="group-title minor">文件名</h3>
-            <div class="unit-row">
-              <input type="text" id="namePattern" class="text-input" placeholder="IMG_*.jpg 或 *川西*，留空不限">
-            </div>
-          </div>
-
-          <div class="filter-section">
-            <h3 class="group-title minor">排除规则</h3>
-            <div class="checkbox-row">
-              <label class="checkbox"><input type="checkbox" id="chkExcludeArchive" checked> 压缩包</label>
-              <label class="checkbox"><input type="checkbox" id="chkExcludeCache" checked> 缓存与构建目录</label>
-            </div>
-            <div class="unit-row">
-              <input type="text" id="excludeRules" class="text-input" placeholder="*.tmp;/^cache/（/re/ 为正则），留空不限">
-            </div>
-          </div>
-
-        </div>
-        <div class="tab-summary" id="paramSummary" aria-live="polite"><span class="sum-label">本次</span><span class="sum-text" id="paramSummaryText"></span></div>
-      </aside>
 
       <!-- ===== 灯箱：两种模式共用（接触印样） ===== -->
       <section class="lightbox" id="lightbox" aria-label="灯箱">
@@ -310,6 +338,9 @@
           <button class="btn btn-sm btn-danger only-sorter" id="btnDeleteDup" title="只处理已勾选的重复项；移入 Windows 回收站，可还原"><svg class="icon"><use href="#i-trash" xlink:href="#i-trash"/></svg>删除重复项</button>
         </div>
       </section>
+
+      <!-- 灯箱收起时不能只留一片空白：给一句说明和一条出路。 -->
+      <p class="lightbox-off-note">灯箱已收起 · 视图 → 显示灯箱 可重新打开</p>
 
     </div>
 

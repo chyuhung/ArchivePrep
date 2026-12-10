@@ -255,6 +255,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
   letter-spacing: 0.02em;
 }
 .menu-sep { height: 1px; margin: 5px 10px; background: var(--rule); }
+/* 「压缩参数」菜单右侧跟当前值，菜单需要宽一点才不至于把文字挤成两行。 */
+.menu-pop.wide { min-width: 336px; }
+.menu-item .menu-note { letter-spacing: 0; }
 
 /* ===== 设置：一张单页卡片 =====
    四类入口直接排在菜单栏上（常规 / 外部程序 / 存储 / 关于），
@@ -786,9 +789,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .btn[data-running="true"] .btn-kbd { display: none; }
 
 /* ===== 模式区 ===== */
-/* ===== 工作台：参数侧栏 + 灯箱 =====
-   压缩模式下左边是参数侧栏，右边是灯箱；整理模式没有侧栏，灯箱独占整幅。
-   灯箱本身是两种模式共用的同一个模块：同一套网格、翻页与大图查看。 */
+/* ===== 工作台：灯箱独占整幅 =====
+   压缩参数不再占左侧一栏（那样灯箱只剩半幅），收进菜单栏的「压缩参数」二级菜单，
+   展开成浮层叠在灯箱上方。灯箱本身在两种模式下完全一致：同一套网格、翻页与大图查看。 */
 .workbench {
   flex: 1;
   min-height: 0;
@@ -807,51 +810,78 @@ input, select, textarea { font-family: inherit; color: inherit; }
      纵向溢出由灯箱自身的 overflow 与 .content-wrap 兜住。 */
   overflow: visible;
 }
-/* 视图菜单里的「灯箱」开关：收起整块灯箱，参数区占满窗口。 */
+/* 视图菜单里的「显示灯箱」：收起整块网格，只留一句说明与出路。 */
 #app[data-lightbox="off"] .lightbox { display: none; }
+.lightbox-off-note { display: none; }
+#app[data-lightbox="off"] .lightbox-off-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--hint);
+  letter-spacing: 0.02em;
+}
 
-/* 压缩参数侧栏：固定宽度、独立滚动，底部粘一条「本次」摘要。 */
-.params-panel {
-  flex: 0 0 356px;
-  min-width: 0;
+/* ===== 压缩参数浮层：菜单栏「压缩参数」展开的纸片 =====
+   与菜单下拉同一套语言（方角、浮起、贴边对齐），但要宽得多：
+   里面是真实的滑块与勾选框，不是几行文字。浮层不遮罩——改筛选时清单会重列，
+   右边的灯箱就是结果本身，遮住它等于闭着眼调参。 */
+.params-pop {
+  position: fixed;
+  z-index: 55;
+  width: 392px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
-  margin-right: 20px;
-  padding-right: 20px;
-  border-right: 1px solid var(--rule);
-  /* 侧栏窄，标签列收一点，把宽度让给滑块。 */
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  box-shadow: var(--shadow-pop);
+  /* 浮层只有 392px，标签列收一点，把宽度让给滑块。 */
   --gutter: 72px;
 }
-.params-panel .group-hint { max-width: none; }
-/* 侧栏只有 356px，摘要全文会折成三四行，把参数区挤掉一截。
-   压到两行，多的折起来，悬停看全文（title 在 JS 里写好了）。 */
-.params-panel .tab-summary .sum-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  line-height: 1.55;
-}
+.params-pop .group-hint { max-width: none; }
 .params-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 4px;
+  padding: 12px 16px 14px;
 }
-/* 灯箱收起时参数区占满窗口：分组改成自适应多栏，不让右侧留一大片空白。 */
-#app[data-lightbox="off"] .params-panel {
-  flex: 1;
-  margin-right: 0;
-  padding-right: 0;
-  border-right: none;
+/* 浮层里的分组是可折叠的：点菜单里的哪一组就只展开哪一组，
+   浮层高度因此跟着内容走，不会一展开就顶到屏幕底。 */
+.pgroup-head {
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-#app[data-lightbox="off"] .params-scroll {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 0 36px;
-  align-items: start;
-  padding-right: 0;
+.pgroup-head:hover { color: var(--stamp); }
+.pgroup-head:focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; }
+/* 折叠三角画在标题右侧的延伸线之后 */
+.pgroup-head::after { flex: 1; }
+.pgroup-head::before { transition: transform 0.12s; }
+.pgroup.collapsed .pgroup-head { margin-bottom: 0; }
+.pgroup.collapsed .pgroup-body { display: none; }
+.pgroup.collapsed .pgroup-head::before {
+  background: var(--rule-2);
+  height: 8px;
 }
+.pgroup-body { padding-top: 2px; }
+.pgroup.collapsed { margin-bottom: 0; padding-bottom: 8px; border-bottom-color: var(--rule-2); }
+/* 折叠三角：接在标题右侧的延伸线之后，是这一组展开与否的唯一明示。 */
+.pgroup-chev {
+  flex-shrink: 0;
+  margin-left: 2px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--hint);
+}
+.pgroup-head:hover .pgroup-chev { color: var(--stamp); }
 
 /* ===== 整理：工具条 ===== */
 .sorter-toolbar { position: relative; flex-shrink: 0; }
@@ -890,8 +920,7 @@ input, select, textarea { font-family: inherit; color: inherit; }
   border-top: 1px solid var(--ink);
   border-bottom: 1px solid var(--ink);
 }
-/* 压缩模式左边是参数侧栏，灯箱只向右侧出血到纸边。 */
-#app[data-mode="compress"] .table-wrap { margin-left: 0; }
+/* 压缩模式灯箱不再让出左侧给参数侧栏，两种模式一样向两侧出血到纸边。 */
 
 .photo-grid {
   flex: 1;
@@ -1296,29 +1325,46 @@ input, select, textarea { font-family: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== 「本次」摘要：粘在参数侧栏底沿 =====
-   原来靠 margin-top:auto 推到页底，参数区下面会空出一大段空气，
-   摘要和它描述的控件隔了半屏；改成侧栏的固定底栏后它始终贴着参数区。 */
-.tab-summary {
-  flex-shrink: 0;
+/* ===== 「本次」摘要：常驻在压缩登记条里 =====
+   参数收进菜单之后不再常驻，但「这次到底按什么规则跑」必须一眼看得见。
+   整行可点：点它和点右侧按钮一样，展开参数浮层。 */
+.params-bar {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  padding: 9px 0 8px;
-  background: var(--paper);
-  border-top: 1px solid var(--rule-2);
+  margin-top: 6px;
+  padding: 7px 0 0 var(--gutter);
+  border-top: 1px solid var(--rule);
   font-size: var(--fs-sm);
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
 }
-.tab-summary .sum-label {
+.params-bar .sum-label {
   flex-shrink: 0;
   color: var(--ink-3);
   font-size: var(--fs-xs);
   letter-spacing: 0.14em;
 }
-.tab-summary .sum-text { min-width: 0; }
+.params-bar .sum-text {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  border-bottom: 1px dotted var(--rule-2);
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.params-bar .sum-text:hover { color: var(--ink); border-bottom-color: var(--ink); }
+.params-bar .sum-text:focus-visible { outline: 2px solid var(--stamp); outline-offset: 2px; }
+.params-bar .btn { flex-shrink: 0; }
 
 /* ===== 参数组：小标题 + 一道延伸的线 ===== */
 .param-group,
@@ -1326,6 +1372,9 @@ input, select, textarea { font-family: inherit; color: inherit; }
 .param-group:last-child,
 .filter-section:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
 .param-group.disabled { opacity: 0.4; pointer-events: none; }
+/* 浮层里分组可折叠：禁用只作用在内容上，标题仍然点得动（否则展开不了）。 */
+.pgroup.disabled { opacity: 1; pointer-events: auto; }
+.pgroup.disabled .pgroup-body { opacity: 0.4; pointer-events: none; }
 
 /* 组标题是页面里唯一的章节级文字：13px + 前置墨条，比说明字大 2.5px。
    次要分组用 .minor 降级，避免所有标题看起来一样重。 */

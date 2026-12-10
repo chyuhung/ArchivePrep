@@ -112,6 +112,7 @@ function switchMode(mode) {
     loadGridState(mode);
   }
   hideMenu();   // 模式按钮现在和菜单同一行，点它要先把展开的菜单收掉
+  closeParams();   // 参数浮层只属于压缩模式，切走就收
   document.getElementById('app').dataset.mode = mode;
   document.getElementById('modeBtnSorter').classList.toggle('active', mode === 'sorter');
   document.getElementById('modeBtnCompress').classList.toggle('active', mode === 'compress');
@@ -597,13 +598,13 @@ function initParamSummary() {
     parts.push(metaText);
 
     const text = parts.length ? parts.join('｜') : '还没有选中任何媒体类型';
-    // 文字写进 .sum-text（侧栏里折两行），title 挂在外层，悬停看全文。
-    const target = document.getElementById('paramSummaryText') || el;
+    // 摘要常驻在压缩登记条里（一行，溢出省略），悬停看全文。
+    const target = document.getElementById('paramSummary') || el;
     target.textContent = text;
-    el.title = text;
+    target.title = text;
   };
-  // 参数区现在是左侧一栏（#paramsPanel），摘要跟着整块侧栏听变化。
-  const panel = document.getElementById('paramsPanel');
+  // 参数现在收在菜单栏「压缩参数」展开的浮层里（#paramsPop），摘要跟着整块浮层听变化。
+  const panel = document.getElementById('paramsPop');
   if (panel) {
     panel.addEventListener('input', window.updateParamSummary);
     panel.addEventListener('change', window.updateParamSummary);
@@ -2041,7 +2042,7 @@ let lastToastAt = 0;
 function placeToasts() {
   const box = document.getElementById('toasts');
   if (!box) return;
-  const candidates = ['.sorter-pager', '.tab-summary', '.bottom-section'];
+  const candidates = ['.sorter-pager', '.params-bar', '.bottom-section'];
   let top = null;
   for (const sel of candidates) {
     const el = document.querySelector(sel);
@@ -2367,6 +2368,30 @@ const MENUS = {
       { text: '重新扫描', kbd: 'F5', cmd: 'rescan' }
     ]
   },
+  // 压缩参数整块收进这个二级菜单：预设直接切，筛选与画质各组点进去展开成浮层。
+  // 以前参数常驻在灯箱左侧，灯箱只剩半幅；现在灯箱在两种模式下都是整幅。
+  params: {
+    label: '压缩参数',
+    wide: true,
+    items: [
+      { text: '预设：极限', cmd: 'preset:extreme', check: () => activePreset() === 'extreme' },
+      { text: '预设：标准', cmd: 'preset:standard', check: () => activePreset() === 'standard' },
+      { text: '预设：高质量', cmd: 'preset:high', check: () => activePreset() === 'high' },
+      { text: '预设：原尺寸', cmd: 'preset:resize', check: () => activePreset() === 'resize' },
+      { sep: true },
+      { text: '图片与格式', cmd: 'param:image', note: () => paramBrief('image') },
+      { text: '视频', cmd: 'param:video', note: () => paramBrief('video') },
+      { text: '原始信息', cmd: 'param:meta', note: () => paramBrief('meta') },
+      { sep: true },
+      { text: '媒体类型', cmd: 'param:media', note: () => paramBrief('media') },
+      { text: '体积门槛', cmd: 'param:size', note: () => paramBrief('size') },
+      { text: '文件修改日期', cmd: 'param:date', note: () => paramBrief('date') },
+      { text: '文件名', cmd: 'param:name', note: () => paramBrief('name') },
+      { text: '排除规则', cmd: 'param:exclude', note: () => paramBrief('exclude') },
+      { sep: true },
+      { text: '全部参数…', cmd: 'param:all' }
+    ]
+  },
   // 设置四类收进「工具 / 帮助」。它们原来平铺在菜单栏上，和菜单长得一样却不是菜单；
   // 更要紧的是设置卡片一打开，遮罩（z-index 90）就盖住了菜单栏（z-index 40），
   // 卡片里那句"换一类就到菜单栏上点另一项"点不到，点上去只会把设置关掉。
@@ -2391,6 +2416,150 @@ const MENUS = {
 
 const menuPop = document.getElementById('menuPop');
 let openMenuKey = '';
+
+// ===== 压缩参数浮层 =====
+// 入口有三处：菜单栏「压缩参数」里点某一组、登记条的「本次」摘要、登记条的「调整参数…」。
+// 浮层不遮罩——改筛选时清单会重列，右边的灯箱就是结果本身，遮住它等于闭着眼调参。
+const paramsPop = document.getElementById('paramsPop');
+let paramsOpen = false;
+
+function activePreset() {
+  const c = document.querySelector('.preset-chip.active');
+  return c ? c.dataset.preset : '';
+}
+
+// 菜单里每一组右侧的当前值：不用点开就能看出这次按什么规则跑。
+function paramBrief(key) {
+  const v = id => { const e = document.getElementById(id); return e ? e.value : ''; };
+  const on = id => { const e = document.getElementById(id); return !!(e && e.checked); };
+  switch (key) {
+    case 'image': {
+      const maxDim = parseInt(v('maxSlider'), 10) || 0;
+      return v('ratioSlider') + '% · 质量 ' + v('qualitySlider') + (maxDim ? ' · 边 ' + maxDim : '') +
+        (v('imageFormat') ? ' · ' + v('imageFormat') : '');
+    }
+    case 'video': {
+      const vmax = parseInt(v('videoMaxSlider'), 10) || 0;
+      return 'CRF ' + v('crfSlider') + (vmax ? ' · 边 ' + vmax : '') + (on('chkAudioCopy') ? ' · 音频直拷' : '');
+    }
+    case 'meta':
+      if (on('chkKeepShootInfo') && on('chkKeepFileTimes')) return '全保留';
+      if (on('chkKeepShootInfo')) return '仅 EXIF';
+      return on('chkKeepFileTimes') ? '仅文件时间' : '不保留';
+    case 'media': {
+      const n = document.querySelectorAll('#extGroups .ext-box input:checked').length;
+      return n ? n + ' 种' : '未选';
+    }
+    case 'size': {
+      const i = parseFloat(v('imgMinSize')) || 0;
+      const vd = parseFloat(v('vidMinSize')) || 0;
+      if (!i && !vd) return '不限';
+      const bits = [];
+      if (i) bits.push('图<' + i + 'MB');
+      if (vd) bits.push('视频<' + vd + 'MB');
+      return bits.join(' ');
+    }
+    case 'date': {
+      const a = v('dateFrom'), b = v('dateTo');
+      return a || b ? (a || '…') + ' ~ ' + (b || '…') : '不限';
+    }
+    case 'name': return v('namePattern') || '不限';
+    case 'exclude': return v('excludeRules') || '默认';
+  }
+  return '';
+}
+
+function paramGroup(key) {
+  return paramsPop ? paramsPop.querySelector('.pgroup[data-pgroup="' + key + '"]') : null;
+}
+
+function setGroupOpen(g, open) {
+  if (!g) return;
+  g.classList.toggle('collapsed', !open);
+  const head = g.querySelector('.pgroup-head');
+  if (!head) return;
+  head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const chev = head.querySelector('.pgroup-chev');
+  if (chev) chev.textContent = open ? '▾' : '▸';
+}
+
+function positionParams() {
+  const anchor = document.querySelector('.menu-btn[data-menu="params"]') || document.getElementById('btnOpenParams');
+  if (!anchor || !paramsPop) return;
+  const r = anchor.getBoundingClientRect();
+  const w = paramsPop.offsetWidth;
+  const left = Math.min(Math.round(r.left), Math.max(8, window.innerWidth - w - 8));
+  paramsPop.style.left = left + 'px';
+  paramsPop.style.top = Math.round(r.bottom + 3) + 'px';
+}
+
+// groupKey 为空 = 全部展开；否则只展开那一组并把焦点交给它。
+function openParams(groupKey) {
+  if (!paramsPop) return;
+  hideMenu();
+  paramsPop.classList.remove('hidden');
+  paramsOpen = true;
+  paramsPop.querySelectorAll('.pgroup').forEach(g => {
+    setGroupOpen(g, !groupKey || g.dataset.pgroup === groupKey);
+  });
+  positionParams();
+  const scroller = document.getElementById('paramsScroll');
+  const target = groupKey ? paramGroup(groupKey) : null;
+  if (scroller) scroller.scrollTop = target ? Math.max(0, target.offsetTop - scroller.offsetTop - 8) : 0;
+  if (target) {
+    const head = target.querySelector('.pgroup-head');
+    if (head) head.focus();
+  }
+}
+
+function closeParams() {
+  if (!paramsOpen) return;
+  paramsOpen = false;
+  paramsPop.classList.add('hidden');
+}
+
+function toggleParams() {
+  if (paramsOpen) closeParams();
+  else openParams('');
+}
+
+if (paramsPop) {
+  paramsPop.querySelectorAll('.pgroup').forEach(g => {
+    const head = g.querySelector('.pgroup-head');
+    if (head && !head.querySelector('.pgroup-chev')) {
+      const chev = document.createElement('span');
+      chev.className = 'pgroup-chev';
+      chev.textContent = '▸';
+      chev.setAttribute('aria-hidden', 'true');
+      head.appendChild(chev);
+    }
+    setGroupOpen(g, false);   // 默认全收起：浮层高度由打开的那一组决定
+    if (head) head.addEventListener('click', () => {
+      setGroupOpen(g, g.classList.contains('collapsed'));
+      positionParams();
+    });
+  });
+  // 浮层内的点击不冒泡，「点外部关闭」才不会被自己的控件误触发。
+  paramsPop.addEventListener('click', e => e.stopPropagation());
+}
+const btnOpenParams = document.getElementById('btnOpenParams');
+if (btnOpenParams) btnOpenParams.addEventListener('click', e => { e.stopPropagation(); toggleParams(); });
+const sumBtn = document.getElementById('paramSummary');
+if (sumBtn) sumBtn.addEventListener('click', e => { e.stopPropagation(); toggleParams(); });
+
+document.addEventListener('click', e => {
+  if (!paramsOpen) return;
+  const t = e.target;
+  if (t && t.closest && (t.closest('#paramsPop') || t.closest('.menu-btn[data-menu="params"]') ||
+      t.closest('#btnOpenParams') || t.closest('#paramSummary'))) return;
+  closeParams();
+});
+window.addEventListener('resize', () => closeParams());
+// Esc 只关浮层，不穿透到灯箱大图。
+document.addEventListener('keydown', e => {
+  if (!paramsOpen || e.key !== 'Escape') return;
+  e.preventDefault(); e.stopImmediatePropagation(); closeParams();
+}, true);
 
 function menuItemEnabled(it) {
   return !it.mode || it.mode === currentMode;
@@ -2440,6 +2609,13 @@ function runCommand(cmd) {
       if (currentMode === 'sorter') click('btnScan');
       else scheduleCompressScan(0);
       break;
+    // 压缩参数：预设直接切换，某一组则展开浮层并只展开那一组。
+    default:
+      if (cmd.indexOf('preset:') === 0) { applyPreset(cmd.slice(7)); break; }
+      if (cmd.indexOf('param:') === 0) {
+        const key = cmd.slice(6);
+        openParams(key === 'all' ? '' : key);
+      }
   }
 }
 
@@ -2448,6 +2624,7 @@ function showMenu(key) {
   if (!def) return;
   openMenuKey = key;
   menuPop.textContent = '';
+  menuPop.classList.toggle('wide', !!def.wide);
   def.items.forEach(it => {
     if (it.sep) {
       const sep = document.createElement('div');
@@ -2477,6 +2654,12 @@ function showMenu(key) {
       k.className = 'menu-kbd';
       k.textContent = it.kbd;
       b.appendChild(k);
+    } else if (it.note) {
+      // 右侧跟一句当前值（压缩参数菜单用）：不点开也知道这一组现在是什么设置。
+      const n = document.createElement('span');
+      n.className = 'menu-kbd menu-note';
+      n.textContent = typeof it.note === 'function' ? it.note() : it.note;
+      b.appendChild(n);
     }
     if (!menuItemEnabled(it)) b.disabled = true;
     b.addEventListener('click', ev => {
@@ -2567,7 +2750,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault(); e.stopImmediatePropagation();
     // 左右键走整排菜单栏：下拉项照旧展开，直接项只挪焦点，回车才打开。
-    const btns = Array.from(document.querySelectorAll('.menu-btn'));
+    // 「压缩参数」在整理模式下是隐藏的，不能把焦点挪到看不见的按钮上。
+    const btns = Array.from(document.querySelectorAll('.menu-btn')).filter(b => b.offsetParent !== null);
     const anchorBtn = openMenuKey
       ? document.querySelector('.menu-btn[data-menu="' + openMenuKey + '"]')
       : active;
