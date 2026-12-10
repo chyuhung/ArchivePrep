@@ -136,6 +136,10 @@ func closeHookProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case trayCallbackMsg:
 		s.onTrayEvent(lParam)
 		return 0
+	case activateMsg:
+		// 又有人双击了 exe：回到原窗口，别让第二个进程白开一场。
+		activateExistingWindow(s)
+		return 0
 	case win.WM_CLOSE:
 		if !s.quitting.Load() {
 			// 无论这次是收起还是退出，都先记住窗口大小与最大化状态。
